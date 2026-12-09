@@ -1294,11 +1294,11 @@ export default async function handler(
           !Number.isFinite(
             confirmedAmountPaid
           ) ||
-          confirmedAmountPaid <= 0
+          confirmedAmountPaid < 0
         ) {
           return sendJson(res, 409, {
             error:
-              "This pending booking does not have a valid deposit amount saved in Supabase.",
+              "This pending booking has an invalid deposit amount in Supabase.",
           });
         }
 
@@ -1324,9 +1324,11 @@ export default async function handler(
             remaining_balance:
               confirmedBalance,
             payment_status:
-              confirmedBalance <= 0
-                ? "PAID"
-                : "PARTIAL",
+              confirmedAmountPaid <= 0
+                ? "UNPAID"
+                : confirmedBalance <= 0
+                  ? "PAID"
+                  : "PARTIAL",
           });
 
         const confirmedAt =
@@ -1344,9 +1346,11 @@ export default async function handler(
                 booking_status:
                   "PAID / CONFIRMED",
                 payment_status:
-                  confirmedBalance <= 0
-                    ? "PAID"
-                    : "PARTIAL",
+                  confirmedAmountPaid <= 0
+                    ? "UNPAID"
+                    : confirmedBalance <= 0
+                      ? "PAID"
+                      : "PARTIAL",
                 amount_paid:
                   confirmedAmountPaid,
                 remaining_balance:
