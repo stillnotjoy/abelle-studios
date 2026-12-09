@@ -2,6 +2,11 @@
 
 import { requireAdmin } from "../server/adminAuth.js";
 import { recordPaymentTransaction } from "../server/paymentLedger.js";
+import {
+  createManualCalendarBooking,
+  confirmPendingCalendarBooking,
+  deleteCalendarBooking,
+} from "../server/googleCalendarBridge.js";
 import { isConfirmablePublicBooking } from "../lib/booking-confirmation.js";
 import handleViewingReady from "../server/viewingReadyHandler.js";
 import {
@@ -362,6 +367,9 @@ async function getManualBookingById(
           "booking_source",
           "calendar_event_id",
           "calendar_status",
+          "deposit_due",
+          "calendar_hold_expires_at",
+          "confirmed_at",
           "client_drive_folder_id",
           "client_drive_folder_url",
           "client_drive_folder_name",
@@ -1277,38 +1285,56 @@ export default async function handler(
           });
         }
 
-        const confirmation =
-          await confirmPendingBookingExternally(
-            booking
-          );
-
         const confirmedAmountPaid =
           roundCurrency(
-            confirmation.amountPaid
-          );
-        const confirmedBalance =
-          roundCurrency(
-            confirmation.remainingBalance
+            booking.deposit_due || 0
           );
 
         if (
           !Number.isFinite(
             confirmedAmountPaid
           ) ||
-          confirmedAmountPaid < 0 ||
-          !Number.isFinite(
-            confirmedBalance
-          ) ||
-          confirmedBalance < 0
+          confirmedAmountPaid <= 0
         ) {
-          return sendJson(res, 502, {
+          return sendJson(res, 409, {
             error:
-              "Google confirmed the booking, but returned invalid payment totals. Refresh before trying again.",
+              "This pending booking does not have a valid deposit amount saved in Supabase.",
           });
         }
 
+        const packagePrice =
+          roundCurrency(
+            booking.package_price
+          );
+
+        const confirmedBalance =
+          roundCurrency(
+            Math.max(
+              packagePrice -
+                confirmedAmountPaid,
+              0
+            )
+          );
+
+        const confirmation =
+          await confirmPendingCalendarBooking({
+            ...booking,
+            amount_paid:
+              confirmedAmountPaid,
+            remaining_balance:
+              confirmedBalance,
+            payment_status:
+              confirmedBalance <= 0
+                ? "PAID"
+                : "PARTIAL",
+          });
+
+        const confirmedAt =
+          new Date().toISOString();
+
         const encodedBookingId =
           encodeURIComponent(bookingId);
+
         const updated =
           await supabaseRequest(
             `manual_bookings?id=eq.${encodedBookingId}`,
@@ -1331,6 +1357,10 @@ export default async function handler(
                   confirmation.eventId,
                 calendar_status:
                   "CREATED",
+                calendar_hold_expires_at:
+                  null,
+                confirmed_at:
+                  confirmedAt,
               }),
             }
           );
@@ -1338,7 +1368,7 @@ export default async function handler(
         if (!updated?.length) {
           return sendJson(res, 502, {
             error:
-              "Google confirmed the booking, but the CRM could not be updated. Refresh and try again; customer notifications will not be duplicated.",
+              "Google Calendar was updated, but the Supabase booking could not be confirmed. Refresh before trying again.",
           });
         }
 
@@ -1349,13 +1379,16 @@ export default async function handler(
                 booking.amount_paid || 0
               )
           );
+
         let ledgerWarning = "";
+
         const notificationWarning =
-          cleanText(
-            confirmation.smsWarning
-          )
-            ? ` ${cleanText(
-                confirmation.smsWarning
+          Array.isArray(
+            confirmation.notificationWarnings
+          ) &&
+          confirmation.notificationWarnings.length
+            ? ` ${confirmation.notificationWarnings.join(
+                " "
               )}`
             : "";
 
@@ -1365,14 +1398,14 @@ export default async function handler(
               booking: updated[0],
               amount: paymentDifference,
               paymentDate:
-                confirmation.confirmedAt ||
-                new Date().toISOString(),
+                confirmedAt,
               paymentMethod: "GCASH",
               paymentProvider: "GCASH",
               paymentReference:
                 booking.payment_reference ||
                 "",
-              source: "ONLINE_PAYMENT",
+              source:
+                "GCASH_CONFIRMATION",
               notes:
                 "GCash deposit verified when the pending public booking was confirmed.",
               idempotencyKey:
@@ -1395,7 +1428,6 @@ export default async function handler(
           ),
           booking: updated[0],
           google: {
-            sheetUpdated: true,
             calendarUpdated: true,
             emailSent: Boolean(
               confirmation.emailSent
@@ -1403,14 +1435,9 @@ export default async function handler(
             smsSent: Boolean(
               confirmation.smsSent
             ),
-            remindersStopped: Boolean(
-              confirmation.remindersStopped
-            ),
           },
           message:
-            notificationWarning
-              ? `Booking confirmed. Calendar, Sheet, and email were updated.${notificationWarning}${ledgerWarning}`
-              : `Booking confirmed. Calendar, Sheet, email, and SMS were updated.${ledgerWarning}`,
+            `Booking confirmed in Supabase and Google Calendar.${notificationWarning}${ledgerWarning}`,
         });
       }
 
@@ -2451,17 +2478,6 @@ export default async function handler(
         notes: bookingNotes,
       };
 
-      const calendarResult =
-        isHistoricalBooking
-          ? {
-              eventId: "",
-              notificationsSkipped:
-                true,
-            }
-          : await createManualBookingInCalendar(
-              manualBookingPayload
-            );
-
       const {
         package_id,
         duration_minutes,
@@ -2470,15 +2486,16 @@ export default async function handler(
 
       const databasePayload = {
         ...databaseBookingPayload,
-
-        calendar_event_id:
-          calendarResult.eventId ||
-          null,
-
+        deposit_due: 0,
+        confirmed_at:
+          isHistoricalBooking
+            ? null
+            : new Date().toISOString(),
+        calendar_event_id: null,
         calendar_status:
           isHistoricalBooking
             ? "NOT_REQUIRED"
-            : "CREATED",
+            : "PENDING",
       };
 
       const created =
@@ -2486,16 +2503,66 @@ export default async function handler(
           "manual_bookings",
           {
             method: "POST",
-
-            body:
-              JSON.stringify(
-                databasePayload
-              ),
+            body: JSON.stringify(
+              databasePayload
+            ),
           }
         );
 
-      const createdBooking =
+      let createdBooking =
         created?.[0] || null;
+
+      let calendarResult = {
+        eventId: "",
+        notificationsSkipped:
+          isHistoricalBooking,
+      };
+
+      let calendarWarning = "";
+
+      if (
+        createdBooking &&
+        !isHistoricalBooking
+      ) {
+        try {
+          calendarResult =
+            await createManualCalendarBooking({
+              ...manualBookingPayload,
+              ...createdBooking,
+            });
+
+          const encodedCreatedId =
+            encodeURIComponent(
+              createdBooking.id
+            );
+
+          const calendarUpdated =
+            await supabaseRequest(
+              `manual_bookings?id=eq.${encodedCreatedId}`,
+              {
+                method: "PATCH",
+                body: JSON.stringify({
+                  calendar_event_id:
+                    calendarResult.eventId,
+                  calendar_status:
+                    "CREATED",
+                }),
+              }
+            );
+
+          createdBooking =
+            calendarUpdated?.[0] ||
+            createdBooking;
+        } catch (calendarError) {
+          console.error(
+            "Manual booking Calendar sync failed:",
+            calendarError
+          );
+
+          calendarWarning =
+            " Booking saved in Supabase, but Google Calendar still needs to sync.";
+        }
+      }
 
       if (createdBooking && amountPaid > 0) {
         await recordPaymentTransaction({
@@ -2536,9 +2603,11 @@ export default async function handler(
             !isHistoricalBooking && !calendarResult.notificationsSkipped,
           notificationWarnings:
             calendarResult.notificationWarnings || [],
-          message: calendarResult.notificationWarnings?.length
-            ? `Booking saved successfully. ${calendarResult.notificationWarnings.join(" ")} Do not recreate the booking; review notifications separately.`
-            : undefined,
+          message:
+            calendarWarning ||
+            (calendarResult.notificationWarnings?.length
+              ? `Booking saved successfully. ${calendarResult.notificationWarnings.join(" ")} Do not recreate the booking; review notifications separately.`
+              : undefined),
         }
       );
     }
@@ -2895,7 +2964,7 @@ export default async function handler(
           internalOnly: true,
           notificationsSent: false,
           googleSynced: false,
-          message: "Booking updated internally. No client emails or texts were sent, and Google Calendar/Sheets were not changed.",
+          message: "Booking updated internally in Supabase. No client emails or texts were sent, and Google Calendar was not changed.",
         });
       }
 
@@ -3192,8 +3261,8 @@ export default async function handler(
       }
 
       /*
-       * First delete the Google Calendar
-       * event and Google Sheet row.
+       * Delete only the linked Google Calendar
+       * event. Supabase is the booking record.
        */
       const externalDeleteResult =
         cleanText(
@@ -3202,9 +3271,8 @@ export default async function handler(
         "NOT_REQUIRED"
           ? {
               calendarDeleted: false,
-              sheetRowsDeleted: 0,
             }
-          : await deleteManualBookingRecords(
+          : await deleteCalendarBooking(
               manualBooking
             );
 
@@ -3233,7 +3301,7 @@ export default async function handler(
           404,
           {
             error:
-              "The booking was removed from Google Calendar and Sheets, but the Supabase record could not be found.",
+              "The Google Calendar event was removed, but the Supabase booking record could not be found.",
           }
         );
       }
@@ -3253,14 +3321,8 @@ export default async function handler(
               externalDeleteResult.calendarDeleted
             ),
 
-          sheetRowsDeleted:
-            Number(
-              externalDeleteResult.sheetRowsDeleted ||
-                0
-            ),
-
           message:
-            "Manual booking deleted successfully.",
+            "Booking deleted from Supabase and Google Calendar.",
         }
       );
     }
