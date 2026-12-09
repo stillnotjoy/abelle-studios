@@ -6,6 +6,7 @@ import {
   Phone,
   RefreshCw,
   Search,
+  Send,
   UserRoundCheck,
   Users,
   WalletCards,
@@ -112,6 +113,10 @@ function CustomersTab() {
   const [isLoadingConversations, setIsLoadingConversations] = useState(false);
   const [conversationError, setConversationError] = useState("");
   const [conversationWarning, setConversationWarning] = useState("");
+  const [smsDraft, setSmsDraft] = useState("");
+  const [isSendingSms, setIsSendingSms] = useState(false);
+  const [smsSendError, setSmsSendError] = useState("");
+  const [smsSendSuccess, setSmsSendSuccess] = useState("");
   const conversationRequest = useRef(0);
 
   const [isEditingCustomer, setIsEditingCustomer] = useState(false);
@@ -304,6 +309,9 @@ if (bookingDates.length > 0) {
     setCustomerActivities([]);
     setConversationError("");
     setConversationWarning("");
+    setSmsDraft("");
+    setSmsSendError("");
+    setSmsSendSuccess("");
     setSelectedCustomer(customer);
     setIsEditingCustomer(false);
     setCustomerEditError("");
@@ -312,6 +320,9 @@ if (bookingDates.length > 0) {
   const closeCustomer = () => {
     conversationRequest.current += 1;
     setSelectedCustomer(null);
+    setSmsDraft("");
+    setSmsSendError("");
+    setSmsSendSuccess("");
     setIsEditingCustomer(false);
     setCustomerEditError("");
   };
@@ -372,6 +383,64 @@ if (bookingDates.length > 0) {
       setCustomerEditError(saveError.message);
     } finally {
       setIsSavingCustomer(false);
+    }
+  };
+
+  const sendSms = async (event) => {
+    event.preventDefault();
+
+    const message = smsDraft.trim();
+
+    if (!selectedCustomer?.phone) {
+      setSmsSendError("This customer does not have a mobile number.");
+      return;
+    }
+
+    if (!message) {
+      setSmsSendError("Type a message before sending.");
+      return;
+    }
+
+    try {
+      setIsSendingSms(true);
+      setSmsSendError("");
+      setSmsSendSuccess("");
+
+      const response = await adminFetch(
+        "/api/admin-customer-conversations",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            action: "send_sms",
+            phone: selectedCustomer.phone,
+            customerName: selectedCustomer.name,
+            customerEmail: selectedCustomer.email || "",
+            bookingReference:
+              selectedCustomer.bookings?.[0]?.bookingReference || "",
+            message,
+          }),
+        }
+      );
+
+      const result = await readJson(response);
+
+      if (!response.ok || !result.smsSent) {
+        throw new Error(
+          result.error || "The text message could not be sent."
+        );
+      }
+
+      setSmsDraft("");
+      setSmsSendSuccess("Text sent successfully.");
+      await loadConversations(selectedCustomer);
+    } catch (sendError) {
+      console.error("SMS send failed:", sendError);
+      setSmsSendError(sendError.message);
+    } finally {
+      setIsSendingSms(false);
     }
   };
 
@@ -553,6 +622,55 @@ if (bookingDates.length > 0) {
                   Refresh
                 </button>
               </div>
+
+              {selectedCustomer.phone && (
+                <form
+                  className="crm-customer-sms-composer"
+                  onSubmit={sendSms}
+                >
+                  <div className="crm-customer-sms-composer-copy">
+                    <strong>Send Text</strong>
+                    <span>To {selectedCustomer.phone}</span>
+                  </div>
+
+                  <textarea
+                    value={smsDraft}
+                    onChange={(event) => {
+                      setSmsDraft(event.target.value);
+                      setSmsSendError("");
+                      setSmsSendSuccess("");
+                    }}
+                    placeholder="Type your SMS message..."
+                    maxLength="480"
+                    rows="3"
+                    disabled={isSendingSms}
+                  />
+
+                  <div className="crm-customer-sms-composer-footer">
+                    <span>{smsDraft.length}/480</span>
+
+                    <button
+                      type="submit"
+                      disabled={isSendingSms || !smsDraft.trim()}
+                    >
+                      <Send size={16} />
+                      {isSendingSms ? "Sending..." : "Send Text"}
+                    </button>
+                  </div>
+
+                  {smsSendError && (
+                    <div className="crm-customer-sms-status is-error">
+                      {smsSendError}
+                    </div>
+                  )}
+
+                  {smsSendSuccess && (
+                    <div className="crm-customer-sms-status is-success">
+                      {smsSendSuccess}
+                    </div>
+                  )}
+                </form>
+              )}
 
               {!selectedCustomer.phone && !selectedCustomer.email && (
                 <div className="crm-customer-conversation-empty">

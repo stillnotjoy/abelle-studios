@@ -304,6 +304,114 @@ async function handleConversationFetch(request, response) {
   });
 }
 
+
+async function handleSendSms(request, response) {
+  const phone = String(request.body?.phone || "").trim();
+  const message = String(request.body?.message || "").trim();
+  const customerName = String(request.body?.customerName || "").trim();
+  const customerEmail = String(request.body?.customerEmail || "").trim().toLowerCase();
+  const bookingReference = String(request.body?.bookingReference || "").trim();
+  const normalizedPhone = normalizePhone(phone);
+
+  if (!/^639\d{9}$/.test(normalizedPhone)) {
+    return response.status(400).json({
+      error: "Save a valid Philippine mobile number before sending a text.",
+    });
+  }
+
+  if (!message) {
+    return response.status(400).json({
+      error: "Type a message before sending.",
+    });
+  }
+
+  if (message.length > 480) {
+    return response.status(400).json({
+      error: "Keep SMS messages to 480 characters or fewer.",
+    });
+  }
+
+  if (!GOOGLE_APPS_SCRIPT_URL || !GOOGLE_APPS_SCRIPT_SECRET) {
+    return response.status(500).json({
+      error: "The SMS connection is not configured.",
+    });
+  }
+
+  let providerData = null;
+
+  try {
+    const appsScriptResponse = await fetch(GOOGLE_APPS_SCRIPT_URL, {
+      method: "POST",
+      headers: {
+        ...APPS_SCRIPT_REQUEST_HEADERS,
+        "Content-Type": "application/json",
+      },
+      signal: AbortSignal.timeout(20000),
+      body: JSON.stringify({
+        secret: GOOGLE_APPS_SCRIPT_SECRET,
+        action: "supabase_booking",
+        operation: "send_customer_sms",
+        phone,
+        message,
+      }),
+    });
+
+    const responseText = await appsScriptResponse.text();
+
+    try {
+      providerData = responseText ? JSON.parse(responseText) : null;
+    } catch {
+      throw new Error(
+        "The SMS service returned an unreadable response. Check the Apps Script deployment."
+      );
+    }
+
+    if (!appsScriptResponse.ok || !providerData?.ok || !providerData?.smsSent) {
+      throw new Error(
+        providerData?.error || "PhilSMS could not send this message."
+      );
+    }
+  } catch (error) {
+    console.error("Manual SMS send failed:", error);
+    return response.status(502).json({
+      error: error.message || "Could not send the text message.",
+    });
+  }
+
+  try {
+    const supabase = getSupabaseClient();
+    const { error: logError } = await supabase
+      .from("customer_conversations")
+      .insert({
+        customer_name: customerName || null,
+        customer_phone: phone || null,
+        normalized_phone: normalizedPhone || null,
+        customer_email: customerEmail || null,
+        type: "sms",
+        direction: "outbound",
+        status: "sent",
+        subject: null,
+        message,
+        provider: "philsms",
+        provider_uid: providerData?.providerMessageId || null,
+        booking_reference: bookingReference || null,
+        raw_response: providerData || {},
+      });
+
+    if (logError) {
+      console.error("Manual SMS was sent but conversation logging failed:", logError);
+    }
+  } catch (logError) {
+    console.error("Manual SMS logging failed:", logError);
+  }
+
+  return response.status(200).json({
+    ok: true,
+    smsSent: true,
+    message: "Text sent successfully.",
+  });
+}
+
 async function handleCustomerEventLog(request, response) {
   let supabase;
 
@@ -432,6 +540,11 @@ export default async function handler(request, response) {
   }
 
   if (request.method === "POST") {
+    if (request.body?.action === "send_sms") {
+      if (!(await requireAdmin(request, response))) return;
+      return handleSendSms(request, response);
+    }
+
     return handleCustomerEventLog(request, response);
   }
 
