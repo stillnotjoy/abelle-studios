@@ -218,6 +218,15 @@ export async function createManualCalendarBooking(
   );
 }
 
+export async function sendPendingBookingNotification(
+  booking
+) {
+  return callCalendarBridge(
+    "notify_pending_booking",
+    getCommonBookingPayload(booking)
+  );
+}
+
 export async function createPendingCalendarHold(
   booking
 ) {
