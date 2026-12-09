@@ -38,6 +38,10 @@ function handleSupabaseBooking_(p) {
     return supabaseBookingDelete_(p);
   }
 
+  if (operation === "send_customer_sms") {
+    return supabaseBookingSendCustomerSms_(p);
+  }
+
   throw new Error(
     "Unknown Supabase booking operation: " + operation
   );
@@ -598,6 +602,63 @@ function supabaseBookingStaffEmail_(
   );
 
   return true;
+}
+
+function supabaseBookingSendCustomerSms_(p) {
+  var phone =
+    supabaseBookingText_(
+      p.phone
+    );
+
+  var message =
+    supabaseBookingText_(
+      p.message
+    );
+
+  if (!phone) {
+    throw new Error(
+      "A customer mobile number is required."
+    );
+  }
+
+  if (!message) {
+    throw new Error(
+      "A text message is required."
+    );
+  }
+
+  if (
+    typeof sendPhilSms !==
+      "function"
+  ) {
+    throw new Error(
+      "PhilSMS helper is not installed."
+    );
+  }
+
+  var providerResult =
+    sendPhilSms(
+      phone,
+      message
+    );
+
+  return {
+    ok: true,
+    smsSent: true,
+    providerMessageId:
+      providerResult &&
+      (
+        providerResult.id ||
+        providerResult.uid ||
+        providerResult.messageId
+      )
+        ? String(
+            providerResult.id ||
+            providerResult.uid ||
+            providerResult.messageId
+          )
+        : "",
+  };
 }
 
 function supabaseBookingSms_(
