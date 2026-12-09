@@ -13,12 +13,6 @@ export const config = {
   },
 };
 
-const APPS_SCRIPT_REQUEST_HEADERS = {
-  Accept: "application/json,text/plain,*/*",
-  "User-Agent":
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140 Safari/537.36",
-};
-
 async function readRawBody(request) {
   const chunks = [];
 
