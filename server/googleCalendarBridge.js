@@ -44,7 +44,8 @@ async function callCalendarBridge(
       body: JSON.stringify({
         secret:
           GOOGLE_APPS_SCRIPT_SECRET,
-        action,
+        action: "supabase_booking",
+        operation: action,
         ...payload,
       }),
     }
