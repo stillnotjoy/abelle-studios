@@ -26,7 +26,7 @@ async function getCrmBookedTimes(date) {
 
   const url =
     `${SUPABASE_URL}/rest/v1/manual_bookings` +
-    `?select=shoot_time,booking_status` +
+    `?select=shoot_time,booking_status,calendar_hold_expires_at` +
     `&shoot_date=eq.${encodeURIComponent(date)}`;
 
   const crmResponse = await fetch(url, {
@@ -69,9 +69,39 @@ async function getCrmBookedTimes(date) {
         row?.booking_status || ""
       ).toUpperCase();
 
-      return !NON_BLOCKING_BOOKING_STATUSES.has(
-        status
-      );
+      if (
+        NON_BLOCKING_BOOKING_STATUSES.has(
+          status
+        )
+      ) {
+        return false;
+      }
+
+      const holdExpiresAt =
+        row?.calendar_hold_expires_at
+          ? new Date(
+              row.calendar_hold_expires_at
+            )
+          : null;
+
+      const isPending =
+        status === "PENDING" ||
+        status ===
+          "PENDING DP PAYMENT";
+
+      if (
+        isPending &&
+        holdExpiresAt &&
+        !Number.isNaN(
+          holdExpiresAt.getTime()
+        ) &&
+        holdExpiresAt.getTime() <=
+          Date.now()
+      ) {
+        return false;
+      }
+
+      return true;
     })
     .map((row) => String(row?.shoot_time || "").trim())
     .filter(Boolean);
