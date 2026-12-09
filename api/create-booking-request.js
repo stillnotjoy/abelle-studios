@@ -1,4 +1,5 @@
 import { createOnlineBookingReference } from "../lib/booking-reference.js";
+import { createPendingCalendarHold } from "../server/googleCalendarBridge.js";
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
 
@@ -126,6 +127,11 @@ async function saveOnlineBookingToCrm({
         payment_provider: "GCASH",
         payment_option:
           "dp_gcash_balance_instudio",
+        deposit_due: Number(
+          selectedPackage.default_deposit || 0
+        ),
+        calendar_hold_expires_at:
+          calendarData?.holdExpiresAt || null,
         shoot_status: "SCHEDULED",
         post_production_status:
           "NOT_STARTED",
@@ -327,12 +333,6 @@ export default async function handler(request, response) {
     if (action === "validate_discount") {
       return validateDiscountCode(request, response);
     }
-    const appsScriptUrl =
-      process.env.GOOGLE_APPS_SCRIPT_URL;
-
-    const appsScriptSecret =
-      process.env.GOOGLE_APPS_SCRIPT_SECRET;
-
     const body = request.body || {};
 
     const packageId = cleanText(body.packageId);
@@ -432,33 +432,21 @@ export default async function handler(request, response) {
       );
 
     const bookingPayload = {
-      secret: appsScriptSecret || "",
-      action: "create_pending_booking",
       bookingReference,
-
-      packageId: selectedPackage.id,
       packageTitle: selectedPackage.name,
-      packageDescription:
-        selectedPackage.description || "",
       packagePrice,
-      packageDeposit,
       durationMinutes,
-
-      amountDueToday,
+      depositDue: amountDueToday,
+      amountPaid: 0,
       remainingBalance,
-
+      paymentStatus: "UNPAID",
       date,
       time,
       name: customerName,
       phone,
       email,
       notes,
-
-      paymentOption:
-        "dp_gcash_balance_instudio",
-
-      discountCode: "",
-      discountAmount: 0,
+      paymentMethod: "GCASH",
     };
 
     let crmBooking =
@@ -477,73 +465,31 @@ export default async function handler(request, response) {
     let calendarData = null;
     let calendarWarning = "";
 
-    if (appsScriptUrl && appsScriptSecret) {
-      try {
-        const appsScriptResponse = await fetch(
-          appsScriptUrl,
-          {
-            method: "POST",
-            headers: {
-              ...APPS_SCRIPT_REQUEST_HEADERS,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify(bookingPayload),
-          }
+    try {
+      calendarData =
+        await createPendingCalendarHold(
+          bookingPayload
         );
 
-        const responseText =
-          await appsScriptResponse.text();
-
-        try {
-          calendarData = responseText
-            ? JSON.parse(responseText)
-            : {};
-        } catch {
-          calendarWarning =
-            "The booking was saved to the CRM, but the calendar response could not be read.";
-
-          console.warn(
-            "Apps Script returned non-JSON after CRM save."
-          );
-        }
-
-        if (
-          calendarData &&
-          appsScriptResponse.ok &&
-          calendarData.ok
-        ) {
-          crmBooking = await saveOnlineBookingToCrm({
-            bookingReference,
-            customerName,
-            email,
-            phone,
-            selectedPackage,
-            date,
-            time,
-            notes,
-            calendarData,
-          });
-        } else if (!calendarWarning) {
-          calendarWarning =
-            "The booking was saved to the CRM, but Google Calendar has not synced yet.";
-
-          console.warn(
-            "Apps Script sync failed after CRM save:",
-            calendarData
-          );
-        }
-      } catch (calendarError) {
-        calendarWarning =
-          "The booking was saved to the CRM, but Google Calendar has not synced yet.";
-
-        console.warn(
-          "Apps Script sync error after CRM save:",
-          calendarError
-        );
-      }
-    } else {
+      crmBooking = await saveOnlineBookingToCrm({
+        bookingReference,
+        customerName,
+        email,
+        phone,
+        selectedPackage,
+        date,
+        time,
+        notes,
+        calendarData,
+      });
+    } catch (calendarError) {
       calendarWarning =
-        "The booking was saved to the CRM. Google Calendar is not configured yet.";
+        "The booking was saved to Supabase, but Google Calendar has not synced yet.";
+
+      console.warn(
+        "Calendar hold sync error after CRM save:",
+        calendarError
+      );
     }
 
     return sendJson(response, 200, {
