@@ -294,6 +294,12 @@ export async function deleteCalendarBooking(
             booking.shoot_date ||
               booking.date
           ),
+
+        time:
+          cleanText(
+            booking.shoot_time ||
+              booking.time
+          ),
       }
     );
 
