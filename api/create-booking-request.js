@@ -1,15 +1,10 @@
 import { createOnlineBookingReference } from "../lib/booking-reference.js";
+import { sendPendingBookingNotification } from "../server/googleCalendarBridge.js";
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
 
 const SUPABASE_SERVICE_ROLE_KEY =
   process.env.SUPABASE_SERVICE_ROLE_KEY;
-
-const APPS_SCRIPT_REQUEST_HEADERS = {
-  Accept: "application/json,text/plain,*/*",
-  "User-Agent":
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140 Safari/537.36",
-};
 
 function sendJson(response, status, data) {
   return response.status(status).json(data);
@@ -81,12 +76,8 @@ async function saveOnlineBookingToCrm({
   date,
   time,
   notes,
-  calendarData,
+  holdExpiresAt,
 }) {
-  const calendarEventId = cleanText(
-    calendarData?.eventId ||
-      calendarData?.calendarEventId
-  );
 
   const crmResponse = await fetch(
     `${SUPABASE_URL}/rest/v1/manual_bookings?on_conflict=booking_reference`,
@@ -117,15 +108,17 @@ async function saveOnlineBookingToCrm({
           selectedPackage.default_price
         ),
         booking_status: "PENDING",
-        calendar_event_id:
-          calendarEventId || null,
-        calendar_status: calendarEventId
-          ? "CREATED"
-          : "PENDING",
+        calendar_event_id: null,
+        calendar_status: "PENDING",
         booking_source: "WEBSITE",
         payment_provider: "GCASH",
         payment_option:
           "dp_gcash_balance_instudio",
+        deposit_due: Number(
+          selectedPackage.default_deposit || 0
+        ),
+        calendar_hold_expires_at:
+          holdExpiresAt || null,
         shoot_status: "SCHEDULED",
         post_production_status:
           "NOT_STARTED",
@@ -327,12 +320,6 @@ export default async function handler(request, response) {
     if (action === "validate_discount") {
       return validateDiscountCode(request, response);
     }
-    const appsScriptUrl =
-      process.env.GOOGLE_APPS_SCRIPT_URL;
-
-    const appsScriptSecret =
-      process.env.GOOGLE_APPS_SCRIPT_SECRET;
-
     const body = request.body || {};
 
     const packageId = cleanText(body.packageId);
@@ -431,37 +418,32 @@ export default async function handler(request, response) {
         selectedPackage.name
       );
 
+    const holdExpiresAt =
+      new Date(
+        Date.now() +
+          2 * 60 * 60 * 1000
+      ).toISOString();
+
     const bookingPayload = {
-      secret: appsScriptSecret || "",
-      action: "create_pending_booking",
       bookingReference,
-
-      packageId: selectedPackage.id,
       packageTitle: selectedPackage.name,
-      packageDescription:
-        selectedPackage.description || "",
       packagePrice,
-      packageDeposit,
       durationMinutes,
-
-      amountDueToday,
+      depositDue: amountDueToday,
+      amountPaid: 0,
       remainingBalance,
-
+      paymentStatus: "UNPAID",
       date,
       time,
       name: customerName,
       phone,
       email,
       notes,
-
-      paymentOption:
-        "dp_gcash_balance_instudio",
-
-      discountCode: "",
-      discountAmount: 0,
+      paymentMethod: "GCASH",
+      holdExpiresAt,
     };
 
-    let crmBooking =
+    const crmBooking =
       await saveOnlineBookingToCrm({
         bookingReference,
         customerName,
@@ -471,90 +453,34 @@ export default async function handler(request, response) {
         date,
         time,
         notes,
-        calendarData: null,
+        holdExpiresAt,
       });
 
-    let calendarData = null;
-    let calendarWarning = "";
+    let notificationWarning = "";
 
-    if (appsScriptUrl && appsScriptSecret) {
-      try {
-        const appsScriptResponse = await fetch(
-          appsScriptUrl,
-          {
-            method: "POST",
-            headers: {
-              ...APPS_SCRIPT_REQUEST_HEADERS,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify(bookingPayload),
-          }
-        );
+    try {
+      await sendPendingBookingNotification(
+        bookingPayload
+      );
+    } catch (notificationError) {
+      notificationWarning =
+        "The booking was saved, but the confirmation/payment-instructions message could not be sent.";
 
-        const responseText =
-          await appsScriptResponse.text();
-
-        try {
-          calendarData = responseText
-            ? JSON.parse(responseText)
-            : {};
-        } catch {
-          calendarWarning =
-            "The booking was saved to the CRM, but the calendar response could not be read.";
-
-          console.warn(
-            "Apps Script returned non-JSON after CRM save."
-          );
-        }
-
-        if (
-          calendarData &&
-          appsScriptResponse.ok &&
-          calendarData.ok
-        ) {
-          crmBooking = await saveOnlineBookingToCrm({
-            bookingReference,
-            customerName,
-            email,
-            phone,
-            selectedPackage,
-            date,
-            time,
-            notes,
-            calendarData,
-          });
-        } else if (!calendarWarning) {
-          calendarWarning =
-            "The booking was saved to the CRM, but Google Calendar has not synced yet.";
-
-          console.warn(
-            "Apps Script sync failed after CRM save:",
-            calendarData
-          );
-        }
-      } catch (calendarError) {
-        calendarWarning =
-          "The booking was saved to the CRM, but Google Calendar has not synced yet.";
-
-        console.warn(
-          "Apps Script sync error after CRM save:",
-          calendarError
-        );
-      }
-    } else {
-      calendarWarning =
-        "The booking was saved to the CRM. Google Calendar is not configured yet.";
+      console.warn(
+        "Pending booking notification failed after Supabase save:",
+        notificationError
+      );
     }
 
     return sendJson(response, 200, {
-      ...(calendarData?.ok ? calendarData : {}),
       ok: true,
       bookingReference,
       crmBooking,
+      holdExpiresAt,
       calendarStatus:
         crmBooking?.calendar_status || "PENDING",
-      ...(calendarWarning
-        ? { calendarWarning }
+      ...(notificationWarning
+        ? { notificationWarning }
         : {}),
     });
   } catch (error) {

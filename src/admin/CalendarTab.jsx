@@ -542,6 +542,28 @@ function CalendarTab({
     let noCalendarRequired = 0;
 
     monthBookings.forEach((booking) => {
+      const bookingStatus =
+        String(
+          booking.booking_status || ""
+        ).toUpperCase();
+
+      if (
+        bookingStatus === "PENDING" ||
+        bookingStatus ===
+          "PENDING DP PAYMENT"
+      ) {
+        statusByBookingId.set(
+          booking.id,
+          {
+            code: "pending",
+            label:
+              "Pending — Calendar created on confirmation",
+          }
+        );
+        noCalendarRequired += 1;
+        return;
+      }
+
       if (
         String(
           booking.calendar_status || ""

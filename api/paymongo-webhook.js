@@ -5,17 +5,12 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 import { recordPaymentTransaction } from "../server/paymentLedger.js";
+import { createPaidCalendarBooking } from "../server/googleCalendarBridge.js";
 
 export const config = {
   api: {
     bodyParser: false,
   },
-};
-
-const APPS_SCRIPT_REQUEST_HEADERS = {
-  Accept: "application/json,text/plain,*/*",
-  "User-Agent":
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140 Safari/537.36",
 };
 
 async function readRawBody(request) {
@@ -308,6 +303,9 @@ async function savePaidBookingToCrm({
           metadata.paymentOption ||
           paidAttempt?.payment_option ||
           "full_online",
+        deposit_due: 0,
+        confirmed_at:
+          new Date().toISOString(),
         shoot_status: "SCHEDULED",
         post_production_status:
           "NOT_STARTED",
@@ -442,16 +440,6 @@ export default async function handler(request, response) {
         paymongoReference,
       });
 
-    const appsScriptUrl = process.env.GOOGLE_APPS_SCRIPT_URL;
-    const appsScriptSecret = process.env.GOOGLE_APPS_SCRIPT_SECRET;
-
-    if (!appsScriptUrl || !appsScriptSecret) {
-      console.error("Missing Apps Script environment variables.");
-      return response.status(500).json({
-        error: "Missing Apps Script environment variables.",
-      });
-    }
-
     const packagePrice = Number(metadata.packagePrice || 0);
     const amountPaid = Number(metadata.amountToPay || metadata.totalToPayNow || 0);
     const remainingBalance = Number(metadata.remainingBalance || 0);
@@ -474,8 +462,6 @@ export default async function handler(request, response) {
     }
 
     const bookingPayload = {
-      secret: appsScriptSecret,
-
       bookingReference,
       source: "O",
 
@@ -486,10 +472,13 @@ export default async function handler(request, response) {
       packageTitle: metadata.packageTitle || "",
       packagePrice,
 
-      amountDueToday: amountPaid,
-      onlineFee: 0,
-      totalToPayNow: amountPaid,
+      amountPaid,
+      depositDue: 0,
       remainingBalance,
+      paymentStatus:
+        remainingBalance <= 0
+          ? "PAID"
+          : "PARTIAL",
 
       date: metadata.shootDate || metadata.date || "",
       time: metadata.shootTime || metadata.time || "",
@@ -503,51 +492,40 @@ export default async function handler(request, response) {
         .filter(Boolean)
         .join(" | "),
 
-      paymongoReference,
-      checkoutSessionId,
+      paymentMethod: "PAYMONGO",
+      paymentReference: paymongoReference,
     };
 
-    console.log("SENDING PAID BOOKING TO APPS SCRIPT:", bookingPayload);
-
     if (!bookingPayload.date || !bookingPayload.time) {
-      console.error("Missing booking date/time from PayMongo metadata:", metadata);
+      console.error(
+        "Missing booking date/time from PayMongo metadata:",
+        metadata
+      );
+
       return response.status(400).json({
-        error: "Missing booking date/time from PayMongo metadata.",
-        metadata,
+        error:
+          "Missing booking date/time from PayMongo metadata.",
       });
     }
 
-    const calendarResponse = await fetch(appsScriptUrl, {
-      method: "POST",
-      headers: {
-        ...APPS_SCRIPT_REQUEST_HEADERS,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(bookingPayload),
-    });
+    let calendarJson;
 
-    const calendarText = await calendarResponse.text();
-
-    console.log("APPS SCRIPT RESPONSE:", calendarText);
-
-    if (!calendarResponse.ok) {
-      return response.status(500).json({
-        error: "Apps Script booking failed.",
-        details: calendarText,
-      });
-    }
-
-    let calendarJson = {};
     try {
-      calendarJson = calendarText ? JSON.parse(calendarText) : {};
-    } catch (error) {
-      calendarJson = { raw: calendarText };
-    }
+      calendarJson =
+        await createPaidCalendarBooking(
+          bookingPayload
+        );
+    } catch (calendarError) {
+      console.error(
+        "Paid booking Calendar sync failed:",
+        calendarError
+      );
 
-    if (calendarJson.ok === false) {
-      return response.status(500).json({
-        error: "Apps Script returned an error.",
-        details: calendarJson,
+      return response.status(502).json({
+        error:
+          "Payment was verified, but Google Calendar could not be updated.",
+        details:
+          calendarError.message,
       });
     }
 
