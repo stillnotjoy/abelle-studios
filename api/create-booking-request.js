@@ -1,16 +1,10 @@
 import { createOnlineBookingReference } from "../lib/booking-reference.js";
-import { createPendingCalendarHold } from "../server/googleCalendarBridge.js";
+import { sendPendingBookingNotification } from "../server/googleCalendarBridge.js";
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
 
 const SUPABASE_SERVICE_ROLE_KEY =
   process.env.SUPABASE_SERVICE_ROLE_KEY;
-
-const APPS_SCRIPT_REQUEST_HEADERS = {
-  Accept: "application/json,text/plain,*/*",
-  "User-Agent":
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140 Safari/537.36",
-};
 
 function sendJson(response, status, data) {
   return response.status(status).json(data);
@@ -82,12 +76,8 @@ async function saveOnlineBookingToCrm({
   date,
   time,
   notes,
-  calendarData,
+  holdExpiresAt,
 }) {
-  const calendarEventId = cleanText(
-    calendarData?.eventId ||
-      calendarData?.calendarEventId
-  );
 
   const crmResponse = await fetch(
     `${SUPABASE_URL}/rest/v1/manual_bookings?on_conflict=booking_reference`,
@@ -118,11 +108,8 @@ async function saveOnlineBookingToCrm({
           selectedPackage.default_price
         ),
         booking_status: "PENDING",
-        calendar_event_id:
-          calendarEventId || null,
-        calendar_status: calendarEventId
-          ? "CREATED"
-          : "PENDING",
+        calendar_event_id: null,
+        calendar_status: "PENDING",
         booking_source: "WEBSITE",
         payment_provider: "GCASH",
         payment_option:
@@ -131,7 +118,7 @@ async function saveOnlineBookingToCrm({
           selectedPackage.default_deposit || 0
         ),
         calendar_hold_expires_at:
-          calendarData?.holdExpiresAt || null,
+          holdExpiresAt || null,
         shoot_status: "SCHEDULED",
         post_production_status:
           "NOT_STARTED",
@@ -431,6 +418,12 @@ export default async function handler(request, response) {
         selectedPackage.name
       );
 
+    const holdExpiresAt =
+      new Date(
+        Date.now() +
+          2 * 60 * 60 * 1000
+      ).toISOString();
+
     const bookingPayload = {
       bookingReference,
       packageTitle: selectedPackage.name,
@@ -447,9 +440,10 @@ export default async function handler(request, response) {
       email,
       notes,
       paymentMethod: "GCASH",
+      holdExpiresAt,
     };
 
-    let crmBooking =
+    const crmBooking =
       await saveOnlineBookingToCrm({
         bookingReference,
         customerName,
@@ -459,48 +453,34 @@ export default async function handler(request, response) {
         date,
         time,
         notes,
-        calendarData: null,
+        holdExpiresAt,
       });
 
-    let calendarData = null;
-    let calendarWarning = "";
+    let notificationWarning = "";
 
     try {
-      calendarData =
-        await createPendingCalendarHold(
-          bookingPayload
-        );
-
-      crmBooking = await saveOnlineBookingToCrm({
-        bookingReference,
-        customerName,
-        email,
-        phone,
-        selectedPackage,
-        date,
-        time,
-        notes,
-        calendarData,
-      });
-    } catch (calendarError) {
-      calendarWarning =
-        "The booking was saved to Supabase, but Google Calendar has not synced yet.";
+      await sendPendingBookingNotification(
+        bookingPayload
+      );
+    } catch (notificationError) {
+      notificationWarning =
+        "The booking was saved, but the confirmation/payment-instructions message could not be sent.";
 
       console.warn(
-        "Calendar hold sync error after CRM save:",
-        calendarError
+        "Pending booking notification failed after Supabase save:",
+        notificationError
       );
     }
 
     return sendJson(response, 200, {
-      ...(calendarData?.ok ? calendarData : {}),
       ok: true,
       bookingReference,
       crmBooking,
+      holdExpiresAt,
       calendarStatus:
         crmBooking?.calendar_status || "PENDING",
-      ...(calendarWarning
-        ? { calendarWarning }
+      ...(notificationWarning
+        ? { notificationWarning }
         : {}),
     });
   } catch (error) {
