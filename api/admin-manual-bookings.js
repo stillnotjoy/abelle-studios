@@ -1281,10 +1281,12 @@ export default async function handler(
         ) {
           return sendJson(res, 409, {
             error:
-              "Only pending website or standalone-form GCash bookings can be confirmed here.",
+              "Only pending direct-payment website or standalone-form bookings can be confirmed here.",
           });
         }
 
+        const directProvider = cleanText(booking.payment_provider).toUpperCase() === "GOTYME" ? "GOTYME" : "GCASH";
+        const directMethod = directProvider === "GOTYME" ? "BANK_TRANSFER" : "GCASH";
         const confirmedAmountPaid =
           roundCurrency(
             booking.deposit_due || 0
@@ -1356,7 +1358,7 @@ export default async function handler(
                 remaining_balance:
                   confirmedBalance,
                 payment_provider:
-                  "GCASH",
+                  directProvider,
                 calendar_event_id:
                   confirmation.eventId,
                 calendar_status:
@@ -1403,17 +1405,17 @@ export default async function handler(
               amount: paymentDifference,
               paymentDate:
                 confirmedAt,
-              paymentMethod: "GCASH",
-              paymentProvider: "GCASH",
+              paymentMethod: directMethod,
+              paymentProvider: directProvider,
               paymentReference:
                 booking.payment_reference ||
                 "",
               source:
-                "GCASH_CONFIRMATION",
+                directProvider === "GOTYME" ? "GOTYME_CONFIRMATION" : "GCASH_CONFIRMATION",
               notes:
-                "GCash deposit verified when the pending public booking was confirmed.",
+                directProvider + " payment verified when the pending public booking was confirmed.",
               idempotencyKey:
-                `gcash-confirmation:${booking.id}`,
+                directProvider === "GOTYME" ? `gotyme-confirmation:${booking.id}` : `gcash-confirmation:${booking.id}`,
             });
           } catch (ledgerError) {
             console.error(
