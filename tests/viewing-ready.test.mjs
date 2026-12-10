@@ -192,3 +192,38 @@ test("endpoint uses saved recipients and marks delivery only after notification 
   assert.equal(h.writes[0].post_production_status, "DELIVERED");
   assert.equal(h.writes[0].delivered_at, "2026-10-03T12:00:00Z");
 });
+
+
+test("Supabase-backed v2 capability permits the existing photo-delivery POST", async () => {
+  const calls = [];
+  process.env.GOOGLE_APPS_SCRIPT_URL = "https://example.test/exec";
+  process.env.GOOGLE_APPS_SCRIPT_SECRET = "test";
+  const result = await notifyViewingReady(booking, async (url, options) => {
+    calls.push({ url, options });
+    return { ok: true, json: async () => calls.length === 1
+      ? { ok: true, viewingReadyVersion: 2, folderRole: "reader", stateStorage: "supabase" }
+      : { ok: true, viewerGranted: true, emailSent: true, smsSent: true } };
+  });
+  assert.equal(result.smsSent, true);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].options.method, "POST");
+  assert.equal(JSON.parse(calls[1].options.body).action, "notify_viewing_ready");
+});
+
+test("legacy or incomplete delivery capability cannot trigger a POST", async () => {
+  process.env.GOOGLE_APPS_SCRIPT_URL = "https://example.test/exec";
+  process.env.GOOGLE_APPS_SCRIPT_SECRET = "test";
+  for (const capability of [
+    { ok: true, viewingReadyVersion: 1, folderRole: "reader" },
+    { ok: true, viewingReadyVersion: 2, folderRole: "reader" },
+    { ok: false, viewingReadyVersion: 2, folderRole: "reader", stateStorage: "supabase" },
+    { ok: true, viewingReadyVersion: 2, folderRole: "writer", stateStorage: "supabase" },
+  ]) {
+    let calls = 0;
+    await assert.rejects(notifyViewingReady(booking, async () => {
+      calls++;
+      return { ok: true, json: async () => capability };
+    }), /Install and redeploy/);
+    assert.equal(calls, 1);
+  }
+});
