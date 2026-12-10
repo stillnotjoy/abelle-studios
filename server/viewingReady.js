@@ -23,7 +23,7 @@ export async function notifyViewingReady(booking, fetcher = fetch) {
   probe.searchParams.set("action", "viewing_ready_capabilities");
   const capabilityResponse = await fetcher(probe, { signal: AbortSignal.timeout(15000) });
   const capability = await capabilityResponse.json();
-  if (!capabilityResponse.ok || capability.viewingReadyVersion !== 1 || capability.folderRole !== "reader") {
+  if (!capabilityResponse.ok || capability?.ok !== true || capability.viewingReadyVersion !== 2 || capability.folderRole !== "reader" || capability.stateStorage !== "supabase") {
     throw new Error("Install and redeploy the photo-delivery Apps Script update before sending. No client messages were sent.");
   }
   const response = await fetcher(url, {
