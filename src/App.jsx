@@ -221,7 +221,7 @@ function calculateBookingPayment(
   );
 
   const isFullOnline =
-    paymentOption === "full_online";
+    paymentOption.endsWith("_full");
 
   const amountDueToday = isFullOnline
     ? safePrice
@@ -450,7 +450,7 @@ const selectedPackagePrice =
   const discountAmount = validatedDiscount?.discountAmount || 0;
 
   const discountedAmountDueToday =
-    paymentOption === "full_online"
+    paymentOption.endsWith("_full")
       ? Math.max(rawPaymentSummary.amountDueToday - discountAmount, 0)
       : rawPaymentSummary.amountDueToday;
 
@@ -524,7 +524,7 @@ const selectedPackagePrice =
     setValidatedDiscount(null);
     setDiscountMessage("");
 
-    if (paymentOption !== "full_online") {
+    if (!paymentOption.endsWith("_full")) {
       setDiscountCode("");
     }
   }, [selectedBookingPackage?.id, paymentOption]);
@@ -576,9 +576,9 @@ const selectedPackagePrice =
       return;
     }
 
-    if (paymentOption !== "full_online") {
+    if (!paymentOption.endsWith("_full")) {
       setValidatedDiscount(null);
-      setDiscountMessage("Discount codes are available for full online payment only.");
+      setDiscountMessage("Discount codes are available for full payment only.");
       return;
     }
 
@@ -656,59 +656,23 @@ const response = await fetch("/api/create-booking-request?action=validate_discou
         discountAmount: paymentSummary.discountAmount,
       };
 
-      if (paymentOption === "full_online") {
-        const response = await fetch("/api/create-checkout", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify(basePayload),
-        });
-
-        const responseText = await response.text();
-
-        let data = {};
-        try {
-          data = responseText ? JSON.parse(responseText) : {};
-        } catch (error) {
-          console.error("Non-JSON API response:", responseText);
-          throw new Error("The checkout API did not return a valid response.");
-        }
-
-        if (!response.ok) {
-          console.error("Checkout API error:", data);
-          throw new Error(data.error || "Unable to create checkout.");
-        }
-
-        if (!data.checkoutUrl) {
-          console.error("Missing checkoutUrl:", data);
-          throw new Error("Checkout link was not created.");
-        }
-
-        window.location.href = data.checkoutUrl;
-        return;
-      }
-
       const response = await fetch("/api/create-booking-request", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({
-          ...basePayload,
-          paymentOption: "dp_gcash_balance_instudio",
-        }),
+        body: JSON.stringify(basePayload),
       });
 
       const data = await response.json();
 
       if (!response.ok) {
         console.error(data);
-        alert("Sorry, we could not submit your booking request. Please try again.");
+        alert(data.error || "Sorry, we could not submit your booking request. Please try again.");
         return;
       }
 
-      window.location.href = `/?booking=requested&ref=${data.bookingReference}`;
+      window.location.href = `/?booking=requested&ref=${encodeURIComponent(data.bookingReference)}${data.notificationWarning ? "&email=failed" : ""}`;
     } catch (error) {
       console.error("Frontend checkout error:", error);
       alert(`Checkout error: ${error.message}`);
@@ -756,13 +720,14 @@ const response = await fetch("/api/create-booking-request?action=validate_discou
             <h1>Thank you. We received your booking request.</h1>
             <p>
   Your selected slot has been temporarily reserved for 2 hours.
-  We’ll send the GCash payment details to your email shortly.
-  Please complete the required deposit and send your proof of
-  payment through Messenger within the 2-hour hold period.
-  If payment is not received and verified in time, the hold will
-  expire automatically and the slot may become available again.
+  Check your email for your selected payment method, QR code and amount due.
+  Reply with your payment proof and booking reference before the hold expires.
+  Your booking is not confirmed until we verify your payment.
 </p>
 
+            {new URLSearchParams(window.location.search).get("email") === "failed" && (
+              <p role="alert"><strong>Your booking was saved, but the payment email could not be verified as sent.</strong> Please contact the studio with your reference before paying. Do not submit another booking.</p>
+            )}
             {bookingReference && (
               <p>
                 <strong>Reference:</strong> {bookingReference}
