@@ -77,6 +77,10 @@ async function saveOnlineBookingToCrm({
   time,
   notes,
   holdExpiresAt,
+  paymentOption,
+  paymentProvider,
+  bookingTotal,
+  amountDueToday,
 }) {
 
   const crmResponse = await fetch(
@@ -96,27 +100,20 @@ async function saveOnlineBookingToCrm({
         email,
         phone,
         package_title: selectedPackage.name,
-        package_price: Number(
-          selectedPackage.default_price
-        ),
+        package_price: bookingTotal,
         shoot_date: date,
         shoot_time: time,
         notes,
         payment_status: "UNPAID",
         amount_paid: 0,
-        remaining_balance: Number(
-          selectedPackage.default_price
-        ),
+        remaining_balance: bookingTotal,
         booking_status: "PENDING",
         calendar_event_id: null,
         calendar_status: "PENDING",
         booking_source: "WEBSITE",
-        payment_provider: "GCASH",
-        payment_option:
-          "dp_gcash_balance_instudio",
-        deposit_due: Number(
-          selectedPackage.default_deposit || 0
-        ),
+        payment_provider: paymentProvider,
+        payment_option: paymentOption,
+        deposit_due: amountDueToday,
         calendar_hold_expires_at:
           holdExpiresAt || null,
         shoot_status: "SCHEDULED",
@@ -214,24 +211,23 @@ function calculateDiscountAmount(discount, packagePrice) {
   return 0;
 }
 
-async function validateDiscountCode(request, response) {
-  const { code, packagePrice } = request.body || {};
+async function getDiscountValidation(code, packagePrice) {
 
   const cleanCode = normalizeCode(code);
   const numericPackagePrice = Number(packagePrice || 0);
 
   if (!cleanCode) {
-    return sendJson(response, 200, {
+    return {
       valid: false,
       error: "Please enter a discount code.",
-    });
+    };
   }
 
   if (!numericPackagePrice || numericPackagePrice <= 0) {
-    return sendJson(response, 400, {
+    return {
       valid: false,
       error: "Invalid package price.",
-    });
+    };
   }
 
   const encodedCode = encodeURIComponent(cleanCode);
@@ -243,17 +239,17 @@ async function validateDiscountCode(request, response) {
   const discount = discounts?.[0];
 
   if (!discount) {
-    return sendJson(response, 200, {
+    return {
       valid: false,
       error: "Discount code not found.",
-    });
+    };
   }
 
   if (!discount.is_active) {
-    return sendJson(response, 200, {
+    return {
       valid: false,
       error: "This discount code is inactive.",
-    });
+    };
   }
 
   const now = new Date();
@@ -263,10 +259,10 @@ async function validateDiscountCode(request, response) {
     startDate.setHours(0, 0, 0, 0);
 
     if (startDate > now) {
-      return sendJson(response, 200, {
+      return {
         valid: false,
         error: "This discount code is not active yet.",
-      });
+      };
     }
   }
 
@@ -275,10 +271,10 @@ async function validateDiscountCode(request, response) {
     endDate.setHours(23, 59, 59, 999);
 
     if (endDate < now) {
-      return sendJson(response, 200, {
+      return {
         valid: false,
         error: "This discount code has expired.",
-      });
+      };
     }
   }
 
@@ -288,13 +284,13 @@ async function validateDiscountCode(request, response) {
   );
 
   if (discountAmount <= 0) {
-    return sendJson(response, 200, {
+    return {
       valid: false,
       error: "This discount code could not be applied.",
-    });
+    };
   }
 
-  return sendJson(response, 200, {
+  return {
     valid: true,
     code: discount.code,
     discountType: discount.discount_type,
@@ -304,7 +300,12 @@ async function validateDiscountCode(request, response) {
       discount.discount_type === "fixed"
         ? `₱${discountAmount.toLocaleString()} discount applied.`
         : `${Number(discount.discount_value)}% discount applied.`,
-  });
+  };
+}
+
+async function validateDiscountCode(request, response) {
+  const {code, packagePrice} = request.body || {};
+  return sendJson(response, 200, await getDiscountValidation(code, packagePrice));
 }
 
 export default async function handler(request, response) {
@@ -328,7 +329,15 @@ export default async function handler(request, response) {
     const customerName = cleanText(body.name);
     const phone = cleanText(body.phone);
     const email = cleanText(body.email);
-    const notes = cleanText(body.notes);
+    let notes = cleanText(body.notes);
+    const paymentOption = cleanText(body.paymentOption) || "dp_gcash_balance_instudio";
+    const allowedOptions = ["gcash_full","gotyme_full","dp_gcash_balance_instudio","dp_gotyme_balance_instudio"];
+    if (!allowedOptions.includes(paymentOption)) {
+      return sendJson(response, 400, {error:"Choose GCash or GoTyme Bank."});
+    }
+    const isFullPayment = paymentOption.endsWith("_full");
+    const paymentProvider = paymentOption.includes("gotyme") ? "GOTYME" : "GCASH";
+    const discountCode = cleanText(body.discountCode);
 
     if (!packageId) {
       return sendJson(response, 400, {
@@ -405,12 +414,17 @@ export default async function handler(request, response) {
       });
     }
 
-    const amountDueToday = packageDeposit;
-
-    const remainingBalance = Math.max(
-      packagePrice - amountDueToday,
-      0
-    );
+    let bookingTotal = packagePrice;
+    if (discountCode) {
+      if (!isFullPayment) return sendJson(response,400,{error:"Discount codes are available for full payment only."});
+      const discount = await getDiscountValidation(discountCode, packagePrice);
+      if (!discount.valid) return sendJson(response,400,{error:discount.error || "Invalid discount code."});
+      bookingTotal = Math.round((packagePrice - discount.discountAmount) * 100) / 100;
+      if (bookingTotal <= 0) return sendJson(response,400,{error:"Please contact Abelle Studios to complete this discounted booking."});
+      notes = [notes, `Discount ${discount.code}: ₱${discount.discountAmount} off original price ₱${packagePrice}.`].filter(Boolean).join("\n");
+    }
+    const amountDueToday = isFullPayment ? bookingTotal : packageDeposit;
+    const remainingBalance = Math.max(Math.round((bookingTotal - amountDueToday)*100)/100, 0);
 
     const bookingReference =
       createOnlineBookingReference(
@@ -427,7 +441,7 @@ export default async function handler(request, response) {
     const bookingPayload = {
       bookingReference,
       packageTitle: selectedPackage.name,
-      packagePrice,
+      packagePrice: bookingTotal,
       durationMinutes,
       depositDue: amountDueToday,
       amountPaid: 0,
@@ -439,7 +453,8 @@ export default async function handler(request, response) {
       phone,
       email,
       notes,
-      paymentMethod: "GCASH",
+      paymentMethod: paymentProvider,
+      paymentOption,
       holdExpiresAt,
     };
 
@@ -454,14 +469,19 @@ export default async function handler(request, response) {
         time,
         notes,
         holdExpiresAt,
+        paymentOption,
+        paymentProvider,
+        bookingTotal,
+        amountDueToday,
       });
 
     let notificationWarning = "";
 
     try {
-      await sendPendingBookingNotification(
-        bookingPayload
-      );
+      const result = await sendPendingBookingNotification(bookingPayload);
+      if (result?.qrPaymentVersion !== 1 || result?.emailSent !== true) {
+        throw new Error("QR payment email not verified as sent.");
+      }
     } catch (notificationError) {
       notificationWarning =
         "The booking was saved, but the confirmation/payment-instructions message could not be sent.";
