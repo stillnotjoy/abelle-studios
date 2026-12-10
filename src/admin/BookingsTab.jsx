@@ -1499,7 +1499,7 @@ function BookingsTab({
 
       const confirmed =
         window.confirm(
-          `Have you verified the customer's GCash payment for "${booking.client_name}"?\n\nThis will confirm the booking and send the customer's confirmation email and SMS.`
+          `Have you verified the customer's selected payment for "${booking.client_name}"?\n\nThis will confirm the booking and send the customer's confirmation email and SMS.`
         );
 
       if (!confirmed) {
