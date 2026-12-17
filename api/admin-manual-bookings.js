@@ -6,6 +6,8 @@ import {
   createManualCalendarBooking,
   confirmPendingCalendarBooking,
   deleteCalendarBooking,
+  validateCalendarBookingUpdate,
+  updateCalendarBooking,
 } from "../server/googleCalendarBridge.js";
 import { isConfirmablePublicBooking } from "../lib/booking-confirmation.js";
 import handleViewingReady from "../server/viewingReadyHandler.js";
@@ -2938,6 +2940,30 @@ export default async function handler(
           notes: bookingNotes,
         };
 
+        const calendarEventId = cleanText(manualBooking.calendar_event_id);
+        const calendarStatus = cleanText(manualBooking.calendar_status).toUpperCase();
+        const bookingStatus = cleanText(manualBooking.booking_status).toUpperCase();
+        const linkedCalendar = Boolean(calendarEventId) &&
+          !["CANCELLED","CANCELED","DECLINED","EXPIRED","REJECTED","VOID"].includes(bookingStatus);
+        const calendarExpected = ["CONFIRMED","PAID / CONFIRMED","MANUAL / CONFIRMED"].includes(bookingStatus) &&
+          calendarStatus !== "NOT_REQUIRED";
+        if (!linkedCalendar && calendarExpected) {
+          return sendJson(res, 409, {error:"This confirmed booking has no linked Google Calendar event. Repair its Calendar link before editing; no booking changes were saved."});
+        }
+        const calendarPayload = {
+          ...manualBooking,
+          ...updatePayload,
+          duration_minutes: durationMinutes,
+        };
+        if (linkedCalendar) {
+          try {
+            await validateCalendarBookingUpdate(calendarPayload);
+          } catch (error) {
+            return sendJson(res, 409, {error:`Google Calendar could not validate this change: ${error.message}. No booking changes were saved.`});
+          }
+          updatePayload.calendar_status = "PENDING";
+        }
+
         const encodedBookingId =
           encodeURIComponent(
             bookingId
@@ -2961,15 +2987,37 @@ export default async function handler(
           });
         }
 
-        // Corrections stay internal. A future date does not authorize client notifications.
-        return sendJson(res, 200, {
-          success: true,
-          booking: updated[0],
-          internalOnly: true,
-          notificationsSent: false,
-          googleSynced: false,
-          message: "Booking updated internally in Supabase. No client emails or texts were sent, and Google Calendar was not changed.",
-        });
+        let savedBooking = updated[0];
+        if (!linkedCalendar) {
+          return sendJson(res, 200, {
+            success: true, booking: savedBooking, internalOnly: true,
+            notificationsSent: false, googleSynced: false,
+            message: "Booking updated in Supabase. No linked Calendar event needs updating. No client email or SMS was sent.",
+          });
+        }
+
+        try {
+          const calendarResult = await updateCalendarBooking(calendarPayload);
+          if (calendarResult.eventId !== calendarEventId || calendarResult.updated !== true) {
+            throw new Error("Calendar did not verify the existing event update.");
+          }
+          const synced = await supabaseRequest(
+            `manual_bookings?id=eq.${encodedBookingId}&calendar_event_id=eq.${encodeURIComponent(calendarEventId)}`,
+            {method:"PATCH", body:JSON.stringify({calendar_status:"SYNCED"})}
+          );
+          if (!synced?.length) throw new Error("Could not record the Calendar sync result.");
+          savedBooking = synced[0];
+          return sendJson(res,200,{
+            success:true, booking:savedBooking, notificationsSent:false, googleSynced:true,
+            message:"Booking updated in Supabase and Google Calendar. No client email or SMS was sent.",
+          });
+        } catch (error) {
+          console.error("Booking edit Calendar sync failed:", error.message);
+          return sendJson(res,200,{
+            success:true, booking:savedBooking, notificationsSent:false, googleSynced:false,
+            message:`Booking saved in Supabase, but Calendar sync is pending: ${error.message}. Check the Calendar and retry Edit Booking before relying on the new slot. No client email or SMS was sent.`,
+          });
+        }
       }
 
       const bookingId =
