@@ -2288,7 +2288,7 @@ function BookingsTab({
 
             <p className="admin-drawer-intro">
               {editingBooking
-                ? "Changes are internal only. No client emails or texts will be sent, and Google Calendar/Sheets will not be changed. Payments already received are preserved."
+                ? "Changes update the booking and its linked Google Calendar event. No client emails or texts will be sent. Payments already received are preserved."
                 : form.isHistoricalBooking
                   ? "Add a past booking directly to the CRM and revenue reports. No staff or client notifications will be sent, and no Google Calendar event will be created."
                 : "Add the client, package, schedule and payment details."}

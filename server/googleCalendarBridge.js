@@ -311,3 +311,17 @@ export async function deleteCalendarBooking(
       ),
   };
 }
+
+export async function validateCalendarBookingUpdate(booking) {
+  return requireEventResult(await callCalendarBridge(
+    "calendar_validate_booking_update",
+    getCommonBookingPayload(booking)
+  ));
+}
+
+export async function updateCalendarBooking(booking) {
+  return requireEventResult(await callCalendarBridge(
+    "calendar_update_booking",
+    getCommonBookingPayload(booking)
+  ));
+}

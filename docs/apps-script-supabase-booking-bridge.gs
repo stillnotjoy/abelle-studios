@@ -34,6 +34,13 @@ function handleSupabaseBooking_(p) {
     return supabaseBookingCreatePaid_(p);
   }
 
+  if (operation === "calendar_validate_booking_update") {
+    return abelleEditCalendarEvent_(p, true);
+  }
+  if (operation === "calendar_update_booking") {
+    return abelleEditCalendarEvent_(p, false);
+  }
+
   if (operation === "calendar_delete_booking") {
     return supabaseBookingDelete_(p);
   }
@@ -1088,4 +1095,71 @@ function authorizeSupabaseBookingBridge() {
   console.log(
     "Sender: hello@abellestudios.xyz"
   );
+}
+
+
+// Existing-event edits only. This operation never creates events or sends email/SMS.
+function abelleEditCalendarEvent_(p, validateOnly) {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) throw new Error("The Calendar is busy. Please retry.");
+  try {
+    var calendar = supabaseBookingCalendar_();
+    var reference = supabaseBookingReference_(p);
+    var id = supabaseBookingText_(p.calendarEventId);
+    if (!id) throw new Error("No linked Calendar event ID.");
+    var event = calendar.getEventById(id);
+    if (!event || String(event.getId()) !== id) {
+      throw new Error("The linked Calendar event could not be found. No new event was created.");
+    }
+    if (event.isAllDayEvent() || event.isRecurringEvent()) {
+      throw new Error("The linked event is all-day or recurring; review it manually.");
+    }
+    var existingText = String(event.getTitle() || "") + "\n" + String(event.getDescription() || "");
+    if (!/^[A-Za-z0-9-]+$/.test(reference) || !(new RegExp("(^|[^A-Za-z0-9-])" + reference + "($|[^A-Za-z0-9-])", "i")).test(existingText)) {
+      throw new Error("The linked Calendar event does not match this booking reference.");
+    }
+    var start = supabaseBookingStart_(p);
+    var duration = Number(p.durationMinutes);
+    if (!isFinite(duration) || duration < 1 || duration > 720 || Math.round(duration) !== duration) {
+      throw new Error("Invalid session duration.");
+    }
+    var end = new Date(start.getTime() + duration * 60000);
+    var old = {start:event.getStartTime(), end:event.getEndTime(), title:event.getTitle(), description:event.getDescription(), location:event.getLocation()};
+    var scheduleChanged = old.start.getTime() !== start.getTime() || old.end.getTime() !== end.getTime();
+    if (scheduleChanged) {
+      var buffer = 20 * 60000;
+      var from = new Date(start.getTime() - buffer);
+      var until = new Date(end.getTime() + buffer);
+      var collisions = calendar.getEvents(from, until).filter(function(other) {
+        return String(other.getId()) !== id && other.getStartTime().getTime() < until.getTime() && other.getEndTime().getTime() > from.getTime();
+      });
+      if (collisions.length) throw new Error("The selected schedule overlaps another Calendar event or the 20-minute studio reset period.");
+    }
+    if (validateOnly) return {ok:true, eventId:id, validated:true};
+    var title = supabaseBookingConfirmedTitle_(p);
+    var description = supabaseBookingDescription_(p);
+    var location = supabaseBookingAddress_();
+    try {
+      if (scheduleChanged) event.setTime(start, end);
+      event.setTitle(title);
+      event.setDescription(description);
+      event.setLocation(location);
+      if (event.getStartTime().getTime() !== start.getTime() || event.getEndTime().getTime() !== end.getTime() || event.getTitle() !== title || event.getDescription() !== description || event.getLocation() !== location) {
+        throw new Error("Calendar read-back did not match the requested changes.");
+      }
+    } catch (error) {
+      try {
+        event.setTime(old.start, old.end);
+        event.setTitle(old.title);
+        event.setDescription(old.description);
+        event.setLocation(old.location);
+      } catch (rollbackError) {
+        throw new Error("Calendar update failed and could not be fully restored. Review the linked event manually.");
+      }
+      throw error;
+    }
+    return {ok:true, eventId:id, updated:true, emailSent:false, smsSent:false};
+  } finally {
+    lock.releaseLock();
+  }
 }
