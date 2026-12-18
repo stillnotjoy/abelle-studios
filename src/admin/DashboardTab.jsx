@@ -1,4 +1,4 @@
-import { ArrowUpRight, CalendarCheck2, CalendarDays, CircleDollarSign, Clock3, RefreshCw, WalletCards, ChevronLeft, ChevronRight, Image as ImageIcon } from "lucide-react";
+import { ArrowUpRight, CalendarCheck2, CalendarDays, CircleDollarSign, RefreshCw, WalletCards, ChevronLeft, ChevronRight, Image as ImageIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { adminFetch } from "./adminApi";
 
@@ -90,7 +90,7 @@ export default function DashboardTab({ onNavigate, onCreateBooking }) {
     const editingRows = active.filter(editing);
     const unpaid = upcoming.filter(b => balance(b) > 0);
     const pending = upcoming.filter(b => !confirmed(b));
-    const calendarIssues = upcoming.filter(b => confirmed(b) && b.calendar_status !== "NOT_REQUIRED" && (b.calendar_status !== "SYNCED" || !b.calendar_event_id));
+    const calendarIssues = upcoming.filter(b => confirmed(b) && String(b.calendar_status || "").toUpperCase() !== "NOT_REQUIRED" && (!["CREATED", "SYNCED"].includes(String(b.calendar_status || "").toUpperCase()) || !b.calendar_event_id));
     return { active, upcoming, editingRows, unpaid, pending, calendarIssues, confirmedCount: upcoming.filter(confirmed).length, outstanding: sum(unpaid, balance), payInStudio: sum(upcoming.filter(b => b.payment_status === "UNPAID"), balance) };
   }, [bookings, today]);
 
@@ -107,7 +107,7 @@ export default function DashboardTab({ onNavigate, onCreateBooking }) {
   const reportValue = v => loading || reportError ? "—" : v;
   const attention = [
     { label: "Bookings awaiting confirmation", count: data.pending.length, icon: CalendarCheck2, tab: "Bookings" },
-    { label: "Calendar links need attention", count: data.calendarIssues.length, icon: CalendarDays, tab: "Bookings" },
+    { label: "Calendar status needs attention", count: data.calendarIssues.length, icon: CalendarDays, tab: "Bookings" },
     { label: "Upcoming balances due", count: data.unpaid.length, icon: WalletCards, tab: "Bookings" },
     { label: "Shoots in editing or delivery", count: data.editingRows.length, icon: ImageIcon, tab: "Editing Queue" },
   ].filter(item => item.count > 0);

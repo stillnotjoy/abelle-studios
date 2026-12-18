@@ -2094,10 +2094,11 @@ function BookingsTab({
 
                     <div className="crm-booking-cell">
                       <span className="crm-booking-cell-label">Calendar</span>
-                      <span className={`crm-studio-sync ${booking.calendar_status === "SYNCED" && booking.calendar_event_id ? "is-synced" : ""}`}>
+                      <span title="Stored Calendar status; open Calendar to verify the live event." className={`crm-studio-sync ${["CREATED", "SYNCED"].includes(booking.calendar_status) && booking.calendar_event_id ? "is-synced" : ""}`}>
                         {booking.calendar_status === "NOT_REQUIRED" ? "Not required" :
                           booking.calendar_status === "SYNCED" && booking.calendar_event_id ? "Synced" :
-                          booking.calendar_status === "SYNCED" ? "Link missing" :
+                          booking.calendar_status === "CREATED" && booking.calendar_event_id ? "Created" :
+                          ["CREATED", "SYNCED"].includes(booking.calendar_status) ? "Link missing" :
                           booking.calendar_status ? String(booking.calendar_status).replaceAll("_", " ").toLowerCase() :
                           booking.calendar_event_id ? "Linked" : "Not linked"}
                       </span>
