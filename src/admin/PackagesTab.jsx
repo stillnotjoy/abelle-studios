@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { adminFetch } from "./adminApi";
+import "./PackagesCRM.css";
 
 const EMPTY_FORM = {
   name: "",
@@ -22,6 +23,74 @@ async function readJsonResponse(response) {
   } catch {
     throw new Error(`The server returned an invalid response: ${text}`);
   }
+}
+
+const formatMoney = (amount) =>
+  new Intl.NumberFormat("en-PH", {
+    style: "currency",
+    currency: "PHP",
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  }).format(Number(amount || 0));
+
+function PackagePhoto({ pkg }) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <div className="crm-package-photo">
+      {pkg.image_url && !failed ? (
+        <img src={pkg.image_url} alt={pkg.name + " package photo"} onError={() => setFailed(true)} />
+      ) : (
+        <span>No photo</span>
+      )}
+    </div>
+  );
+}
+
+function PackageRow({ pkg, updating, onEdit, onToggle, onDelete }) {
+  const [expanded, setExpanded] = useState(false);
+  const inclusionsId = "package-inclusions-" + pkg.id;
+  return (
+    <article className="crm-package-row">
+      <PackagePhoto key={pkg.image_url || "no-photo"} pkg={pkg} />
+      <div className="crm-package-info">
+        <div className="crm-package-title">
+          <h3>{pkg.name}</h3>
+          <span className={"crm-package-status " + (pkg.is_active ? "is-active" : "is-inactive")}>
+            {pkg.is_active ? "Active" : "Inactive"}
+          </span>
+        </div>
+        {pkg.description && <p>{pkg.description}</p>}
+        {pkg.inclusions && (
+          <button type="button" className="crm-package-inclusions-toggle" aria-expanded={expanded} aria-controls={inclusionsId} onClick={() => setExpanded(current => !current)}>
+            {expanded ? "Hide inclusions" : "View inclusions"} <span aria-hidden="true">{expanded ? "−" : "+"}</span>
+          </button>
+        )}
+      </div>
+      <dl className="crm-package-metrics">
+        <div><dt>Price</dt><dd className="crm-package-price">{formatMoney(pkg.default_price)}</dd></div>
+        <div><dt>Deposit</dt><dd>{formatMoney(pkg.default_deposit)}</dd></div>
+        <div><dt>Duration</dt><dd>{Number(pkg.duration_minutes || 60)} min</dd></div>
+      </dl>
+      <div className="crm-package-actions">
+        <button type="button" className="crm-package-edit" onClick={() => onEdit(pkg)} disabled={updating}>Edit</button>
+        <details className="crm-package-more" name="package-actions">
+          <summary aria-label={"More actions for " + pkg.name} title="More actions">⋯</summary>
+          <div className="crm-package-more-menu">
+            <button type="button" disabled={updating} onClick={() => onToggle(pkg)}>
+              {pkg.is_active ? "Disable" : "Enable"}
+            </button>
+            <button type="button" className="crm-package-delete" disabled={updating} onClick={() => onDelete(pkg)}>Delete</button>
+          </div>
+        </details>
+      </div>
+      {pkg.inclusions && (
+        <div className="crm-package-inclusions" id={inclusionsId} hidden={!expanded}>
+          <h4>Inclusions</h4>
+          <ul>{String(pkg.inclusions).split(/\r?\n/).filter(line => line.trim()).map((line, index) => <li key={index}>{line.trim().replace(/^[-•]\s*/, "")}</li>)}</ul>
+        </div>
+      )}
+    </article>
+  );
 }
 
 function PackagesTab() {
@@ -230,8 +299,9 @@ const savePackage = async (event) => {
 };
 
   return (
-    <section className="admin-panel">
-      <div className="packages-top-actions">
+    <section className="admin-panel crm-packages-panel">
+      <div className="crm-packages-toolbar">
+        <div><h2>Studio packages</h2><p>{isLoading ? "Loading packages…" : `${packages.length} ${packages.length === 1 ? "package" : "packages"} · ${packages.filter(pkg => pkg.is_active).length} active`}</p></div>
   <button
     type="button"
     className="admin-btn admin-btn-primary"
@@ -246,7 +316,8 @@ const savePackage = async (event) => {
 </div>
 
       {showForm && (
-        <form className="package-admin-form" onSubmit={savePackage}>
+        <form className="package-admin-form crm-package-form" onSubmit={savePackage}>
+          <h3>{editingPackageId ? "Edit package" : "Add a package"}</h3>
           <div className="admin-form-grid">
             <label>Package Name<input name="name" value={form.name} onChange={updateForm} placeholder="Example: Graduation Portrait" required /></label>
             <label>Package Price<input name="defaultPrice" type="number" min="0" step="0.01" value={form.defaultPrice} onChange={updateForm} placeholder="499" required /></label>
@@ -265,6 +336,7 @@ const savePackage = async (event) => {
             <label>Display Order<input name="displayOrder" type="number" min="0" value={form.displayOrder} onChange={updateForm} /></label>
             <label className="admin-checkbox-field"><input name="isActive" type="checkbox" checked={form.isActive} onChange={updateForm} />Active and available for bookings</label>
           </div>
+          <div className="crm-package-form-actions">
           <button
   type="submit"
   className="admin-btn admin-btn-primary"
@@ -287,6 +359,7 @@ const savePackage = async (event) => {
 >
   Cancel
 </button>
+          </div>
         </form>
       )}
 
@@ -295,65 +368,16 @@ const savePackage = async (event) => {
       ) : packages.length === 0 ? (
         <div className="admin-empty">No packages found. Add your first package above.</div>
       ) : (
-        <div className="package-admin-grid">
+        <div className="crm-package-list">
           {packages.map((pkg) => (
-            <article className="package-admin-card" key={pkg.id} style={{ borderTopColor: pkg.color || "#4F46E5" }}>
-              {pkg.image_url && <img className="package-admin-image" src={pkg.image_url} alt={pkg.name} />}
-              <div className="package-admin-content">
-                <div className="package-admin-title-row">
-                  <div>
-                    <h3>{pkg.name}</h3>
-                    <span className={pkg.is_active ? "package-status active" : "package-status inactive"}>{pkg.is_active ? "Active" : "Inactive"}</span>
-                  </div>
-                  <strong>₱{Number(pkg.default_price || 0).toLocaleString()}</strong>
-                </div>
-                {pkg.description && <p>{pkg.description}</p>}
-                <div className="package-admin-details">
-                  <span>Duration: {Number(pkg.duration_minutes || 60)} minutes</span>
-                  <span>Deposit: ₱{Number(pkg.default_deposit || 0).toLocaleString()}</span>
-                </div>
-                {pkg.inclusions && <div className="package-admin-inclusions"><strong>Inclusions</strong><p>{pkg.inclusions}</p></div>}
-               
-               <div className="package-admin-actions">
-  <button
-    type="button"
-    className="admin-btn admin-btn-secondary"
-    onClick={() => startEditingPackage(pkg)}
-    disabled={updatingPackageId === pkg.id}
-  >
-    Edit
-  </button>
-
-  <button
-    type="button"
-    className={
-      pkg.is_active
-        ? "admin-btn admin-btn-warning"
-        : "admin-btn admin-btn-success"
-    }
-    disabled={updatingPackageId === pkg.id}
-    onClick={() => togglePackageStatus(pkg)}
-  >
-    {updatingPackageId === pkg.id
-      ? "Updating..."
-      : pkg.is_active
-        ? "Disable"
-        : "Enable"}
-  </button>
-
-  <button
-    type="button"
-    className="admin-btn admin-btn-danger"
-    onClick={() => deletePackage(pkg)}
-    disabled={updatingPackageId === pkg.id}
-  >
-    {updatingPackageId === pkg.id
-      ? "Please wait..."
-      : "Delete"}
-  </button>
-</div>
-              </div>
-            </article>
+            <PackageRow
+              key={pkg.id}
+              pkg={pkg}
+              updating={updatingPackageId === pkg.id}
+              onEdit={startEditingPackage}
+              onToggle={togglePackageStatus}
+              onDelete={deletePackage}
+            />
           ))}
         </div>
       )}
