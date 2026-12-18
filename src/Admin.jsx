@@ -20,10 +20,11 @@ import DiscountCodesTab from "./admin/DiscountCodesTab";
 import PackagesTab from "./admin/PackagesTab";
 import BlockedDatesTab from "./admin/BlockedDatesTab";
 import SettingsTab from "./admin/SettingsTab";
+import "./AdminStudioTheme.css";
 
 const PAGE_DETAILS = {
   Dashboard: {
-    title: "Dashboard",
+    title: "Overview",
     description:
       "A clear view of your studio bookings, payments, customers, and daily activity.",
   },
@@ -41,19 +42,19 @@ const PAGE_DETAILS = {
   },
 
   Customers: {
-    title: "Customers",
+    title: "Clients",
     description:
       "See each client's contact details, booking history, spending, and outstanding balances.",
   },
 
   "Editing Queue": {
-    title: "Editing Queue",
+    title: "Editing & delivery",
     description:
       "Move completed shoots through editing, file preparation, and client delivery.",
   },
 
   Revenue: {
-    title: "Revenue Tracker",
+    title: "Finances",
     description:
       "Track collected payments, booked sales, outstanding balances, and payment trends.",
   },
@@ -110,6 +111,27 @@ function Admin() {
     shouldOpenBookingForm,
     setShouldOpenBookingForm,
   ] = useState(false);
+
+  const [isSigningOut, setIsSigningOut] = useState(false);
+  const [logoutError, setLogoutError] = useState("");
+
+  async function logout() {
+    if (isSigningOut) return;
+    setIsSigningOut(true);
+    setLogoutError("");
+    try {
+      const { error } = await supabase.auth.signOut({ scope: "local" });
+      if (error) throw error;
+      setSession(null);
+      setActiveTab("Dashboard");
+      setShouldOpenBookingForm(false);
+      setIsMobileMenuOpen(false);
+    } catch (error) {
+      setLogoutError(error.message || "Could not log out. Please try again.");
+    } finally {
+      setIsSigningOut(false);
+    }
+  }
 
   /*
    * Check whether the administrator already
@@ -218,6 +240,8 @@ function Admin() {
       <AdminSidebar
         activeTab={activeTab}
         onTabChange={setActiveTab}
+        onLogout={logout}
+        isSigningOut={isSigningOut}
         isOpen={isMobileMenuOpen}
         onClose={() =>
           setIsMobileMenuOpen(false)
@@ -237,6 +261,10 @@ function Admin() {
 
       <div className="crm-content-column">
         <AdminTopbar
+          pageTitle={pageDetails.title}
+          onNavigate={setActiveTab}
+          onLogout={logout}
+          isSigningOut={isSigningOut}
           onMobileMenuToggle={() =>
             setIsMobileMenuOpen(
               (current) => !current
@@ -245,13 +273,10 @@ function Admin() {
         />
 
         <div className="crm-page-content">
+          {logoutError && <div className="crm-dashboard-error" role="alert">{logoutError}</div>}
           {activeTab !== "Dashboard" && (
             <header className="crm-page-header">
               <div>
-                <p className="crm-page-eyebrow">
-                  Abelle Studios CRM
-                </p>
-
                 <h1>
                   {pageDetails.title}
                 </h1>
@@ -265,6 +290,13 @@ function Admin() {
             </header>
           )}
 
+          {(["Calendar", "Blocked Dates"].includes(activeTab) || ["Revenue", "Tax / BIR"].includes(activeTab)) && (
+            <nav className="crm-studio-subnav" aria-label="Section navigation">
+              {( ["Calendar", "Blocked Dates"].includes(activeTab) ? [["Calendar", "Studio calendar"], ["Blocked Dates", "Blocked dates"]] : [["Revenue", "Revenue"], ["Tax / BIR", "Tax / BIR"]] ).map(([key, label]) => (
+                <button type="button" key={key} aria-current={activeTab === key ? "page" : undefined} onClick={() => setActiveTab(key)}>{label}</button>
+              ))}
+            </nav>
+          )}
           <section className="crm-page-body">
             {activeTab === "Dashboard" && (
               <DashboardTab

@@ -1944,6 +1944,7 @@ function BookingsTab({
               <span>Package</span>
               <span>Schedule</span>
               <span>Payment</span>
+              <span>Calendar</span>
               <span>Actions</span>
             </div>
 
@@ -2092,6 +2093,16 @@ function BookingsTab({
                     </div>
 
                     <div className="crm-booking-cell">
+                      <span className="crm-booking-cell-label">Calendar</span>
+                      <span className={`crm-studio-sync ${booking.calendar_status === "SYNCED" && booking.calendar_event_id ? "is-synced" : ""}`}>
+                        {booking.calendar_status === "NOT_REQUIRED" ? "Not required" :
+                          booking.calendar_status === "SYNCED" && booking.calendar_event_id ? "Synced" :
+                          booking.calendar_status === "SYNCED" ? "Link missing" :
+                          booking.calendar_status ? String(booking.calendar_status).replaceAll("_", " ").toLowerCase() :
+                          booking.calendar_event_id ? "Linked" : "Not linked"}
+                      </span>
+                    </div>
+                    <div className="crm-booking-cell">
                       <span className="crm-booking-cell-label">
                         Actions
                       </span>
@@ -2131,9 +2142,12 @@ function BookingsTab({
       }
     >
       <Pencil size={14} />
-      Edit Booking
+      Edit
     </button>
 
+    <details className="crm-booking-more">
+      <summary aria-label={`More actions for ${booking.client_name}`} title="More booking actions">⋯</summary>
+      <div className="crm-booking-more-menu">
   {booking.shoot_status === "COMPLETED" ? (
     <span className="crm-booking-paid-label">
       <CheckCircle2 size={14} />
@@ -2230,8 +2244,10 @@ function BookingsTab({
     title="Delete booking"
     aria-label="Delete booking"
   >
-    <Trash2 size={15} />
+    <Trash2 size={15} /> Delete booking
   </button>
+      </div>
+    </details>
 </div>
                     </div>
                   </article>

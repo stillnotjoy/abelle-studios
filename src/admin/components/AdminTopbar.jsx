@@ -1,80 +1,20 @@
-import {
-  Bell,
-  CalendarDays,
-  Menu,
-  Search,
-} from "lucide-react";
+import { CalendarDays, Menu, LogOut } from "lucide-react";
 
-function AdminTopbar({
-  onMobileMenuToggle,
-}) {
+export default function AdminTopbar({ onMobileMenuToggle, pageTitle, onNavigate, onLogout, isSigningOut }) {
   return (
     <header className="crm-topbar">
-      <button
-        type="button"
-        className="crm-mobile-menu-button"
-        onClick={onMobileMenuToggle}
-        aria-label="Open navigation"
-      >
+      <button type="button" className="crm-mobile-menu-button" onClick={onMobileMenuToggle} aria-label="Open navigation">
         <Menu size={21} strokeWidth={1.8} />
       </button>
-
-      <div className="crm-search">
-        <Search
-          size={18}
-          strokeWidth={1.7}
-          className="crm-search-icon"
-        />
-
-        <input
-          type="search"
-          placeholder="Search customers, bookings, payments..."
-          aria-label="Search admin workspace"
-        />
-
-        <span className="crm-search-shortcut">
-          Ctrl K
-        </span>
-      </div>
-
+      <div className="crm-studio-breadcrumb"><span>Workspace</span><span aria-hidden="true">/</span><strong>{pageTitle}</strong></div>
       <div className="crm-topbar-actions">
-        <button
-          type="button"
-          className="crm-topbar-icon-button"
-          aria-label="Open calendar"
-        >
-          <CalendarDays
-            size={19}
-            strokeWidth={1.7}
-          />
-        </button>
-
-        <button
-          type="button"
-          className="crm-topbar-icon-button crm-notification-button"
-          aria-label="View notifications"
-        >
-          <Bell size={19} strokeWidth={1.7} />
-
-          <span
-            className="crm-notification-dot"
-            aria-hidden="true"
-          />
-        </button>
-
+        <button type="button" className="crm-topbar-icon-button" aria-label="Open calendar" title="Open calendar" onClick={() => onNavigate("Calendar")}><CalendarDays size={19} strokeWidth={1.7} /></button>
         <div className="crm-user-profile">
-          <div className="crm-user-avatar">
-            G
-          </div>
-
-          <div className="crm-user-details">
-            <strong>Gabrielle</strong>
-            <span>Administrator</span>
-          </div>
+          <div className="crm-user-avatar">G</div>
+          <div className="crm-user-details"><strong>Gabrielle</strong><span>Administrator</span></div>
         </div>
+        <button type="button" className="crm-topbar-icon-button crm-mobile-logout" aria-label="Log out" title="Log out" disabled={isSigningOut} onClick={onLogout}><LogOut size={18} strokeWidth={1.7} /></button>
       </div>
     </header>
   );
 }
-
-export default AdminTopbar;

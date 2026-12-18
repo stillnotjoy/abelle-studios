@@ -1,1021 +1,163 @@
-import {
-  ArrowUpRight,
-  CalendarCheck2,
-  CalendarDays,
-  Cake,
-  CircleDollarSign,
-  Clock3,
-  Megaphone,
-  MessageSquareText,
-  RefreshCw,
-  Star,
-  Store,
-  UsersRound,
-  WalletCards,
-} from "lucide-react";
-
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-} from "react";
-
+import { ArrowUpRight, CalendarCheck2, CalendarDays, CircleDollarSign, Clock3, RefreshCw, WalletCards, ChevronLeft, ChevronRight, Image as ImageIcon } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { adminFetch } from "./adminApi";
 
-function readJsonResponse(response) {
-  return response.text().then((text) => {
-    if (!text) {
-      return {};
-    }
-
-    try {
-      return JSON.parse(text);
-    } catch {
-      throw new Error(
-        "The server returned an invalid response."
-      );
-    }
-  });
+const ZONE = "Asia/Manila";
+const money = n => new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP", maximumFractionDigits: 2 }).format(Number(n || 0));
+const dateKey = b => String(b.shoot_date || "").slice(0, 10);
+const asDate = key => new Date(key + "T12:00:00Z");
+const dateLabel = (key, options) => new Intl.DateTimeFormat("en-PH", { timeZone: "UTC", ...options }).format(asDate(key));
+const shift = (key, days) => { const d = asDate(key); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
+function todayKey() {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: ZONE, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date()).map(p => [p.type, p.value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+const weekStart = key => shift(key, -((asDate(key).getUTCDay() + 6) % 7));
+const status = b => String(b.booking_status || "").toUpperCase();
+const excluded = b => ["CANCELLED", "CANCELED", "DECLINED", "EXPIRED", "REJECTED", "VOID"].includes(status(b));
+const confirmed = b => ["CONFIRMED", "PAID / CONFIRMED", "MANUAL / CONFIRMED"].includes(status(b));
+const editing = b => b.post_production_status !== "DELIVERED" && (b.shoot_status === "COMPLETED" || ["FOR_EDITING", "READY_FOR_DELIVERY"].includes(b.post_production_status));
+const balance = b => Number(b.remaining_balance || 0);
+const sum = (rows, getter) => rows.reduce((total, row) => total + getter(row), 0);
+const paymentLabel = s => ({ PAID: "Paid", PARTIAL: "Partial", UNPAID: "Pay in studio" }[s] || "Pending");
+const paymentClass = s => ({ PAID: "paid", PARTIAL: "partial", UNPAID: "studio" }[s] || "pending");
+function timeLabel(value) {
+  const match = String(value || "").match(/^(\d{1,2}):(\d{2})/);
+  if (!match) return "Time not set";
+  const h = Number(match[1]);
+  return `${h % 12 || 12}:${match[2]} ${h >= 12 ? "PM" : "AM"}`;
+}
+async function getData(url) {
+  const response = await adminFetch(url);
+  const body = await response.json();
+  if (!response.ok) throw new Error(body.error || "Could not load studio data.");
+  return body;
+}
+function Metric({ label, value, caption, icon: Icon }) {
+  return <article className="crm-metric-card"><div><p>{label}</p><strong>{value}</strong><span>{caption}</span></div><div className="crm-metric-icon"><Icon size={19} strokeWidth={1.7} /></div></article>;
+}
+function Empty({ children }) { return <div className="crm-studio-empty">{children}</div>; }
+function Heading({ title, note, action, onClick }) {
+  return <div className="crm-card-heading"><div><h3>{title}</h3>{note && <p>{note}</p>}</div>{action && <button type="button" onClick={onClick}>{action}<ArrowUpRight size={15} /></button>}</div>;
+}
+function PaymentBadge({ booking }) {
+  return <span className={`crm-status-badge crm-status-${paymentClass(booking.payment_status)}`}>{paymentLabel(booking.payment_status)}</span>;
+}
+function BookingList({ bookings, loading, unavailable, showBalance }) {
+  if (loading) return <Empty>Loading bookings…</Empty>;
+  if (unavailable) return <Empty>Booking data unavailable. Try refreshing.</Empty>;
+  if (!bookings.length) return <Empty>{showBalance ? "No outstanding upcoming balances." : "No sessions scheduled."}</Empty>;
+  return <div className="crm-studio-list">{bookings.map(b => <div className="crm-studio-list-row" key={b.id}>
+    <div className="crm-studio-date"><span>{dateKey(b) ? dateLabel(dateKey(b), { month: "short" }) : "—"}</span><strong>{dateKey(b).slice(8) || "—"}</strong></div>
+    <div className="crm-studio-list-person"><strong>{b.client_name}</strong><span>{b.package_title}</span></div>
+    <div className="crm-studio-list-time">{showBalance ? money(balance(b)) : timeLabel(b.shoot_time)}</div>
+    <PaymentBadge booking={b} />
+  </div>)}</div>;
 }
 
-function getLocalDateKey(date = new Date()) {
-  const year = date.getFullYear();
+export default function DashboardTab({ onNavigate, onCreateBooking }) {
+  const today = todayKey();
+  const month = today.slice(0, 7);
+  const monthStart = month + "-01";
+  const last = new Date(Date.UTC(Number(month.slice(0,4)), Number(month.slice(5)), 0)).getUTCDate();
+  const monthEnd = month + "-" + last;
+  const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: ZONE, hour: "2-digit", hourCycle: "h23" }).format(new Date()));
+  const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  const [bookings, setBookings] = useState([]);
+  const [report, setReport] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [bookingError, setBookingError] = useState("");
+  const [reportError, setReportError] = useState("");
+  const [selected, setSelected] = useState(today);
 
-  const month = String(
-    date.getMonth() + 1
-  ).padStart(2, "0");
+  const refresh = useCallback(async () => {
+    setLoading(true); setBookingError(""); setReportError("");
+    const [b, r] = await Promise.allSettled([
+      getData("/api/admin-manual-bookings"),
+      getData(`/api/admin-revenue-report?start=${monthStart}&end=${monthEnd}`)
+    ]);
+    if (b.status === "fulfilled" && Array.isArray(b.value.bookings)) setBookings(b.value.bookings);
+    else { setBookings([]); setBookingError("Bookings could not be loaded."); }
+    if (r.status === "fulfilled" && r.value.summary) setReport(r.value);
+    else { setReport(null); setReportError("Revenue could not be loaded."); }
+    setLoading(false);
+  }, [monthStart, monthEnd]);
+  useEffect(() => { refresh(); }, [refresh]);
 
-  const day = String(
-    date.getDate()
-  ).padStart(2, "0");
+  const data = useMemo(() => {
+    const active = bookings.filter(b => !excluded(b)).sort((a, b) => (dateKey(a) + (a.shoot_time || "")).localeCompare(dateKey(b) + (b.shoot_time || "")));
+    const upcoming = active.filter(b => dateKey(b) >= today && b.shoot_status !== "COMPLETED");
+    const editingRows = active.filter(editing);
+    const unpaid = upcoming.filter(b => balance(b) > 0);
+    const pending = upcoming.filter(b => !confirmed(b));
+    const calendarIssues = upcoming.filter(b => confirmed(b) && b.calendar_status !== "NOT_REQUIRED" && (b.calendar_status !== "SYNCED" || !b.calendar_event_id));
+    return { active, upcoming, editingRows, unpaid, pending, calendarIssues, confirmedCount: upcoming.filter(confirmed).length, outstanding: sum(unpaid, balance), payInStudio: sum(upcoming.filter(b => b.payment_status === "UNPAID"), balance) };
+  }, [bookings, today]);
 
-  return `${year}-${month}-${day}`;
-}
-
-function getMonthKey(date = new Date()) {
-  const year = date.getFullYear();
-
-  const month = String(
-    date.getMonth() + 1
-  ).padStart(2, "0");
-
-  return `${year}-${month}`;
-}
-
-function getBookingDateKey(booking) {
-  return String(
-    booking?.shoot_date || ""
-  ).slice(0, 10);
-}
-
-function getBookingDateTime(booking) {
-  const date = getBookingDateKey(booking);
-
-  const time = String(
-    booking?.shoot_time || "00:00"
-  ).slice(0, 5);
-
-  if (!date) {
-    return new Date(0);
-  }
-
-  return new Date(`${date}T${time}:00`);
-}
-
-function formatCurrency(value) {
-  return `₱${Number(
-    value || 0
-  ).toLocaleString("en-PH")}`;
-}
-
-function formatTime(timeValue) {
-  const value = String(
-    timeValue || ""
-  ).slice(0, 5);
-
-  const [hourText, minute = "00"] =
-    value.split(":");
-
-  const hour = Number(hourText);
-
-  if (!Number.isFinite(hour)) {
-    return value || "Time not set";
-  }
-
-  const displayHour =
-    hour % 12 || 12;
-
-  const period =
-    hour >= 12 ? "PM" : "AM";
-
-  return `${displayHour}:${minute} ${period}`;
-}
-
-function formatBookingDate(dateValue) {
-  const value = String(
-    dateValue || ""
-  ).slice(0, 10);
-
-  if (!value) {
-    return "Date not set";
-  }
-
-  const date = new Date(
-    `${value}T00:00:00`
-  );
-
-  return new Intl.DateTimeFormat(
-    "en-PH",
-    {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-    }
-  ).format(date);
-}
-
-function getPaymentLabel(status) {
-  if (status === "PAID") {
-    return "Paid";
-  }
-
-  if (status === "PARTIAL") {
-    return "Partial Payment";
-  }
-
-  if (status === "UNPAID") {
-    return "Pay in Studio";
-  }
-
-  return status || "Pending";
-}
-
-function getPaymentClass(status) {
-  if (status === "PAID") {
-    return "paid";
-  }
-
-  if (status === "PARTIAL") {
-    return "partial";
-  }
-
-  if (status === "UNPAID") {
-    return "studio";
-  }
-
-  return "pending";
-}
-
-function MetricCard({
-  label,
-  value,
-  caption,
-  icon: Icon,
-  tone = "neutral",
-}) {
-  return (
-    <article className="crm-metric-card">
-      <div>
-        <p>{label}</p>
-        <strong>{value}</strong>
-        <span>{caption}</span>
+  const days = Array.from({ length: 7 }, (_, i) => shift(weekStart(selected), i));
+  const daily = data.active.filter(b => dateKey(b) === selected);
+  const trend = Array.isArray(report?.trend) ? report.trend : [];
+  const dailyTrend = trend.every(t => String(t.key || "").length === 10);
+  const weeks = dailyTrend ? Array.from({ length: Math.ceil(last / 7) }, (_, i) => ({
+    label: `${i * 7 + 1}–${Math.min((i + 1) * 7, last)}`,
+    amount: sum(trend.filter(t => String(t.key).startsWith(month) && Math.floor((Number(String(t.key).slice(8)) - 1) / 7) === i), t => Number(t.amount || 0))
+  })) : [{ label: "Month", amount: Number(report?.summary?.netCollected || 0) }];
+  const maximum = Math.max(1, ...weeks.map(w => Math.abs(w.amount)));
+  const bookingValue = v => loading || bookingError ? "—" : v;
+  const reportValue = v => loading || reportError ? "—" : v;
+  const attention = [
+    { label: "Bookings awaiting confirmation", count: data.pending.length, icon: CalendarCheck2, tab: "Bookings" },
+    { label: "Calendar links need attention", count: data.calendarIssues.length, icon: CalendarDays, tab: "Bookings" },
+    { label: "Upcoming balances due", count: data.unpaid.length, icon: WalletCards, tab: "Bookings" },
+    { label: "Shoots in editing or delivery", count: data.editingRows.length, icon: ImageIcon, tab: "Editing Queue" },
+  ].filter(item => item.count > 0);
+  return <div className="crm-dashboard crm-studio-dashboard">
+    <div className="crm-dashboard-toolbar">
+      <div className="crm-dashboard-welcome">
+        <p className="crm-dashboard-eyebrow">{dateLabel(today, { weekday: "long", month: "long", day: "numeric", year: "numeric" })}</p>
+        <h1>{greeting}, Gabrielle.</h1>
+        <p>Here’s what’s happening at Abelle Studios.</p>
       </div>
-
-      <div
-        className={`crm-metric-icon crm-metric-icon-${tone}`}
-      >
-        <Icon
-          size={20}
-          strokeWidth={1.7}
-        />
+      <div className="crm-dashboard-toolbar-actions">
+        <button type="button" className="crm-dashboard-refresh" onClick={refresh} disabled={loading}><RefreshCw size={17} className={loading ? "crm-icon-spinning" : ""} /> Refresh</button>
+        <button type="button" className="crm-dashboard-primary-action" onClick={onCreateBooking}><CalendarCheck2 size={17} /> New booking</button>
       </div>
-    </article>
-  );
-}
-
-function EmptyDashboardState({
-  message,
-}) {
-  return (
-    <div className="crm-dashboard-empty">
-      <CalendarDays
-        size={22}
-        strokeWidth={1.5}
-      />
-
-      <p>{message}</p>
     </div>
-  );
+    {(bookingError || reportError) && <div className="crm-dashboard-error" role="alert">{[bookingError, reportError].filter(Boolean).join(" ")} Please refresh to try again.</div>}
+    <section className="crm-metric-grid">
+      <Metric label="Confirmed bookings" value={bookingValue(data.confirmedCount)} caption="Upcoming sessions" icon={CalendarCheck2} />
+      <Metric label="Revenue collected" value={reportValue(money(report?.summary?.netCollected))} caption="This month • net payments" icon={WalletCards} />
+      <Metric label="Outstanding balance" value={bookingValue(money(data.outstanding))} caption="Upcoming bookings" icon={CircleDollarSign} />
+      <Metric label="Editing & delivery" value={bookingValue(data.editingRows.length)} caption="Shoots awaiting completion" icon={ImageIcon} />
+    </section>
+    <section className="crm-studio-grid">
+      <article className="crm-dashboard-card">
+        <Heading title="Revenue overview" note={dateLabel(monthStart, { month: "long", year: "numeric" }) + " · net collections"} action="Finances" onClick={() => onNavigate("Revenue")} />
+        <div className="crm-studio-chart-total">{reportValue(money(report?.summary?.netCollected))}</div>
+        {loading || reportError ? <Empty>{loading ? "Loading revenue…" : "Revenue unavailable."}</Empty> : <div className="crm-studio-chart" aria-label="Net collections by period">
+          {weeks.map(w => <div key={w.label} className="crm-studio-bar-column"><strong>{money(w.amount)}</strong><div className="crm-studio-bar-track"><i className={w.amount < 0 ? "is-negative" : ""} style={{ height: `${Math.abs(w.amount) / maximum * 100}%` }} /></div><span>{w.label}</span></div>)}
+        </div>}
+        {Number(report?.dataQuality?.historicalCount || 0) > 0 && <p className="crm-studio-chart-note">Includes imported payment totals dated by shoot date; see Finances.</p>}
+      </article>
+      <article className="crm-dashboard-card">
+        <Heading title="Studio schedule" note={dateLabel(selected, { weekday: "long", month: "long", day: "numeric" })} action="Calendar" onClick={() => onNavigate("Calendar")} />
+        <div className="crm-studio-week-controls"><button type="button" aria-label="Previous week" onClick={() => setSelected(shift(selected, -7))}><ChevronLeft size={16} /></button><strong>{dateLabel(days[0], { month: "short", day: "numeric" })} – {dateLabel(days[6], { month: "short", day: "numeric" })}</strong><button type="button" aria-label="Next week" onClick={() => setSelected(shift(selected, 7))}><ChevronRight size={16} /></button><button type="button" onClick={() => setSelected(today)}>Today</button></div>
+        <div className="crm-studio-week">{days.map(day => <button type="button" key={day} aria-pressed={selected === day} className={selected === day ? "is-selected" : ""} onClick={() => setSelected(day)}><span>{dateLabel(day, { weekday: "short" })}</span><strong>{day.slice(8)}</strong><i className={data.active.some(b => dateKey(b) === day) ? "has-booking" : ""} /></button>)}</div>
+        <BookingList bookings={daily} loading={loading} unavailable={bookingError} />
+      </article>
+      <article className="crm-dashboard-card">
+        <Heading title="Upcoming bookings" note="Your next studio sessions" action="View all" onClick={() => onNavigate("Bookings")} />
+        <BookingList bookings={data.upcoming.slice(0, 5)} loading={loading} unavailable={bookingError} />
+      </article>
+      <article className="crm-dashboard-card crm-studio-attention">
+        <Heading title="Needs your attention" note="Keep your studio running smoothly" />
+        {loading || bookingError ? <Empty>{loading ? "Loading tasks…" : "Booking data unavailable."}</Empty> : attention.length ? <div>{attention.map(({ label, count, icon: Icon, tab }) => <button type="button" key={label} className="crm-studio-task" onClick={() => onNavigate(tab)}><span className="crm-studio-task-icon"><Icon size={17} /></span><span>{label}</span><strong>{count}</strong><ArrowUpRight size={15} /></button>)}</div> : <Empty>All caught up.</Empty>}
+        <div className="crm-studio-cash"><span>Expected pay in studio</span><strong>{bookingValue(money(data.payInStudio))}</strong><button type="button" onClick={() => onNavigate("Revenue")}>View finances <ArrowUpRight size={14} /></button></div>
+      </article>
+      <article className="crm-dashboard-card crm-studio-outstanding">
+        <Heading title="Outstanding payments" note="Balances on upcoming bookings" action="View bookings" onClick={() => onNavigate("Bookings")} />
+        <BookingList bookings={data.unpaid.slice(0, 5)} loading={loading} unavailable={bookingError} showBalance />
+      </article>
+    </section>
+  </div>;
 }
-
-function DashboardTab({
-  onNavigate,
-  onCreateBooking,
-}) {
-
-  const [bookings, setBookings] =
-    useState([]);
-
-  const [isLoading, setIsLoading] =
-    useState(true);
-
-  const [error, setError] =
-    useState("");
-
-  const currentDate = new Date();
-
-  const currentHour =
-    currentDate.getHours();
-
-  const greeting =
-    currentHour < 12
-      ? "Good morning"
-      : currentHour < 18
-        ? "Good afternoon"
-        : "Good evening";
-
-  const todayLabel =
-    new Intl.DateTimeFormat(
-      "en-PH",
-      {
-        weekday: "long",
-        month: "long",
-        day: "numeric",
-        year: "numeric",
-      }
-    ).format(currentDate);
-
-  const loadDashboard = useCallback(
-    async () => {
-      try {
-        setIsLoading(true);
-        setError("");
-
-        const response = await adminFetch(
-          "/api/admin-manual-bookings",
-          {}
-        );
-
-        const data =
-          await readJsonResponse(
-            response
-          );
-
-        if (!response.ok) {
-          throw new Error(
-            data.error ||
-              "Could not load dashboard data."
-          );
-        }
-
-        setBookings(
-          Array.isArray(data.bookings)
-            ? data.bookings
-            : []
-        );
-      } catch (loadError) {
-        console.error(
-          "Dashboard loading failed:",
-          loadError
-        );
-
-        setError(loadError.message);
-      } finally {
-        setIsLoading(false);
-      }
-    },
-    []
-  );
-
-  useEffect(() => {
-    loadDashboard();
-  }, [loadDashboard]);
-
-  const dashboardData = useMemo(() => {
-    const todayKey =
-      getLocalDateKey();
-
-    const currentMonthKey =
-      getMonthKey();
-
-    const sortedBookings = [
-      ...bookings,
-    ].sort(
-      (first, second) =>
-        getBookingDateTime(first) -
-        getBookingDateTime(second)
-    );
-
-    const upcomingBookings =
-      sortedBookings.filter(
-        (booking) =>
-          getBookingDateKey(
-            booking
-          ) >= todayKey
-      );
-
-    const todayBookings =
-      sortedBookings.filter(
-        (booking) =>
-          getBookingDateKey(
-            booking
-          ) === todayKey
-      );
-
-    const monthlyBookings =
-      bookings.filter(
-        (booking) =>
-          getBookingDateKey(
-            booking
-          ).startsWith(
-            currentMonthKey
-          )
-      );
-
-    const revenueCollected =
-      monthlyBookings.reduce(
-        (total, booking) =>
-          total +
-          Number(
-            booking.amount_paid || 0
-          ),
-        0
-      );
-
-    const expectedPayInStudio =
-      upcomingBookings.reduce(
-        (total, booking) => {
-          if (
-            booking.payment_status !==
-            "UNPAID"
-          ) {
-            return total;
-          }
-
-          return (
-            total +
-            Number(
-              booking.remaining_balance ||
-                0
-            )
-          );
-        },
-        0
-      );
-
-    const outstandingBalance =
-      upcomingBookings.reduce(
-        (total, booking) =>
-          total +
-          Number(
-            booking.remaining_balance ||
-              0
-          ),
-        0
-      );
-
-    const outstandingPayments =
-      upcomingBookings
-        .filter(
-          (booking) =>
-            Number(
-              booking.remaining_balance ||
-                0
-            ) > 0
-        )
-        .slice(0, 5);
-
-    const paidCount =
-      upcomingBookings.filter(
-        (booking) =>
-          booking.payment_status ===
-          "PAID"
-      ).length;
-
-    const partialCount =
-      upcomingBookings.filter(
-        (booking) =>
-          booking.payment_status ===
-          "PARTIAL"
-      ).length;
-
-    const payInStudioCount =
-      upcomingBookings.filter(
-        (booking) =>
-          booking.payment_status ===
-          "UNPAID"
-      ).length;
-
-    return {
-      todayBookings,
-      upcomingBookings:
-        upcomingBookings.slice(0, 5),
-
-      outstandingPayments,
-      revenueCollected,
-      expectedPayInStudio,
-      outstandingBalance,
-      confirmedBookings:
-        upcomingBookings.length,
-
-      paidCount,
-      partialCount,
-      payInStudioCount,
-    };
-  }, [bookings]);
-
-  return (
-    <div className="crm-dashboard">
-      <div className="crm-dashboard-toolbar">
-  <div className="crm-dashboard-welcome">
-    <p className="crm-dashboard-eyebrow">
-      {todayLabel}
-    </p>
-
-    <h1>
-      {greeting}, Gabrielle
-    </h1>
-
-    <p>
-      Here&apos;s what&apos;s happening
-      with Abelle Studios today.
-    </p>
-  </div>
-
-        <div className="crm-dashboard-toolbar-actions">
-          <button
-            type="button"
-            className="crm-dashboard-refresh"
-            onClick={loadDashboard}
-            disabled={isLoading}
-          >
-            <RefreshCw
-              size={17}
-              strokeWidth={1.8}
-              className={
-                isLoading
-                  ? "crm-icon-spinning"
-                  : ""
-              }
-            />
-
-            Refresh
-          </button>
-
-         <button
-  type="button"
-  className="crm-dashboard-primary-action"
-  onClick={onCreateBooking}
->
-            <CalendarCheck2
-              size={17}
-              strokeWidth={1.8}
-            />
-
-            New Booking
-          </button>
-        </div>
-      </div>
-
-      {error && (
-        <div className="crm-dashboard-error">
-          {error}
-        </div>
-      )}
-
-      <section className="crm-metric-grid">
-        <MetricCard
-          label="Confirmed Bookings"
-          value={
-            isLoading
-              ? "—"
-              : dashboardData.confirmedBookings
-          }
-          caption="Upcoming manual bookings"
-          icon={CalendarCheck2}
-          tone="gold"
-        />
-
-        <MetricCard
-          label="Revenue Collected"
-          value={
-            isLoading
-              ? "—"
-              : formatCurrency(
-                  dashboardData.revenueCollected
-                )
-          }
-          caption="Manual payments this month"
-          icon={WalletCards}
-          tone="green"
-        />
-
-        <MetricCard
-          label="Expected Pay in Studio"
-          value={
-            isLoading
-              ? "—"
-              : formatCurrency(
-                  dashboardData.expectedPayInStudio
-                )
-          }
-          caption="Expected from upcoming sessions"
-          icon={Store}
-          tone="gold"
-        />
-
-        <MetricCard
-          label="Outstanding Balance"
-          value={
-            isLoading
-              ? "—"
-              : formatCurrency(
-                  dashboardData.outstandingBalance
-                )
-          }
-          caption="Remaining on upcoming bookings"
-          icon={CircleDollarSign}
-          tone="red"
-        />
-      </section>
-
-      <section className="crm-dashboard-layout">
-        <div className="crm-dashboard-main-column">
-          <article className="crm-dashboard-card">
-            <div className="crm-card-heading">
-              <div>
-                <h3>
-                  Upcoming Bookings
-                </h3>
-
-                <p>
-                  Your next confirmed
-                  studio sessions
-                </p>
-              </div>
-
-              <button
-                type="button"
-                onClick={() =>
-                  onNavigate?.(
-                    "Bookings"
-                  )
-                }
-              >
-                View all
-                <ArrowUpRight
-                  size={15}
-                />
-              </button>
-            </div>
-
-            {isLoading ? (
-              <EmptyDashboardState
-                message="Loading upcoming bookings..."
-              />
-            ) : dashboardData
-                .upcomingBookings
-                .length === 0 ? (
-              <EmptyDashboardState
-                message="No upcoming manual bookings."
-              />
-            ) : (
-              <div className="crm-booking-list">
-                {dashboardData.upcomingBookings.map(
-                  (booking) => (
-                    <div
-                      className="crm-booking-list-item"
-                      key={booking.id}
-                    >
-                      <div className="crm-booking-date">
-                        <span>
-                          {formatBookingDate(
-                            booking.shoot_date
-                          )
-                            .split(" ")[0]
-                            .toUpperCase()}
-                        </span>
-
-                        <strong>
-                          {new Date(
-                            `${getBookingDateKey(
-                              booking
-                            )}T00:00:00`
-                          ).getDate()}
-                        </strong>
-                      </div>
-
-                      <div className="crm-booking-person">
-                        <strong>
-                          {
-                            booking.client_name
-                          }
-                        </strong>
-
-                        <span>
-                          {
-                            booking.package_title
-                          }
-                        </span>
-                      </div>
-
-                      <div className="crm-booking-time">
-                        <Clock3
-                          size={15}
-                        />
-
-                        {formatTime(
-                          booking.shoot_time
-                        )}
-                      </div>
-
-                      <span
-                        className={`crm-status-badge crm-status-${getPaymentClass(
-                          booking.payment_status
-                        )}`}
-                      >
-                        {getPaymentLabel(
-                          booking.payment_status
-                        )}
-                      </span>
-                    </div>
-                  )
-                )}
-              </div>
-            )}
-          </article>
-
-          <article className="crm-dashboard-card">
-            <div className="crm-card-heading">
-              <div>
-                <h3>
-                  Outstanding Payments
-                </h3>
-
-                <p>
-                  Balances still expected
-                  from clients
-                </p>
-              </div>
-            </div>
-
-            {isLoading ? (
-              <EmptyDashboardState
-                message="Loading outstanding balances..."
-              />
-            ) : dashboardData
-                .outstandingPayments
-                .length === 0 ? (
-              <EmptyDashboardState
-                message="No outstanding manual-booking balances."
-              />
-            ) : (
-              <div className="crm-payment-list">
-                {dashboardData.outstandingPayments.map(
-                  (booking) => (
-                    <div
-                      className="crm-payment-item"
-                      key={booking.id}
-                    >
-                      <div className="crm-payment-avatar">
-                        {String(
-                          booking.client_name ||
-                            "C"
-                        )
-                          .trim()
-                          .charAt(0)
-                          .toUpperCase()}
-                      </div>
-
-                      <div className="crm-payment-person">
-                        <strong>
-                          {
-                            booking.client_name
-                          }
-                        </strong>
-
-                        <span>
-                          {
-                            booking.package_title
-                          }
-                        </span>
-                      </div>
-
-                      <strong className="crm-payment-amount">
-                        {formatCurrency(
-                          booking.remaining_balance
-                        )}
-                      </strong>
-
-                      <span
-                        className={`crm-status-badge crm-status-${getPaymentClass(
-                          booking.payment_status
-                        )}`}
-                      >
-                        {getPaymentLabel(
-                          booking.payment_status
-                        )}
-                      </span>
-                    </div>
-                  )
-                )}
-              </div>
-            )}
-          </article>
-
-          <article className="crm-dashboard-card">
-            <div className="crm-card-heading">
-              <div>
-                <h3>
-                  Booking Status
-                </h3>
-
-                <p>
-                  Payment position of
-                  upcoming manual bookings
-                </p>
-              </div>
-            </div>
-
-            <div className="crm-status-overview">
-              <div>
-                <span className="crm-status-dot paid" />
-                <p>Paid</p>
-                <strong>
-                  {
-                    dashboardData.paidCount
-                  }
-                </strong>
-              </div>
-
-              <div>
-                <span className="crm-status-dot partial" />
-                <p>Partial</p>
-                <strong>
-                  {
-                    dashboardData.partialCount
-                  }
-                </strong>
-              </div>
-
-              <div>
-                <span className="crm-status-dot studio" />
-                <p>Pay in Studio</p>
-                <strong>
-                  {
-                    dashboardData.payInStudioCount
-                  }
-                </strong>
-              </div>
-            </div>
-          </article>
-
-          <article className="crm-dashboard-card">
-            <div className="crm-card-heading">
-              <div>
-                <h3>
-                  Quick Actions
-                </h3>
-
-                <p>
-                  Common studio tasks
-                </p>
-              </div>
-            </div>
-
-            <div className="crm-quick-actions">
-              <button
-                type="button"
-                onClick={() =>
-                  onNavigate?.(
-                    "Bookings"
-                  )
-                }
-              >
-                <CalendarCheck2 />
-                <span>New Booking</span>
-              </button>
-
-              <button
-                type="button"
-                disabled
-              >
-                <UsersRound />
-                <span>Add Customer</span>
-                <small>Soon</small>
-              </button>
-
-              <button
-                type="button"
-                disabled
-              >
-                <CircleDollarSign />
-                <span>Record Payment</span>
-                <small>Soon</small>
-              </button>
-
-              <button
-                type="button"
-                disabled
-              >
-                <Megaphone />
-                <span>Send Campaign</span>
-                <small>Soon</small>
-              </button>
-            </div>
-          </article>
-
-          <article className="crm-dashboard-card">
-            <div className="crm-card-heading">
-              <div>
-                <h3>
-                  Coming Soon
-                </h3>
-
-                <p>
-                  Planned CRM and marketing
-                  features
-                </p>
-              </div>
-            </div>
-
-            <div className="crm-coming-soon-grid">
-              <div>
-                <MessageSquareText />
-                <strong>
-                  SMS Marketing
-                </strong>
-                <span>
-                  Send studio promotions
-                </span>
-              </div>
-
-              <div>
-                <Cake />
-                <strong>
-                  Birthday Campaigns
-                </strong>
-                <span>
-                  Automated greetings
-                </span>
-              </div>
-
-              <div>
-                <UsersRound />
-                <strong>
-                  Customer CRM
-                </strong>
-                <span>
-                  Complete client history
-                </span>
-              </div>
-
-              <div>
-                <Star />
-                <strong>
-                  Review Requests
-                </strong>
-                <span>
-                  Collect client reviews
-                </span>
-              </div>
-            </div>
-          </article>
-        </div>
-
-        <aside className="crm-dashboard-side-column">
-          <article className="crm-dashboard-card">
-            <div className="crm-card-heading">
-              <div>
-                <h3>
-                  Today&apos;s Schedule
-                </h3>
-
-                <p>
-                  {formatBookingDate(
-                    getLocalDateKey()
-                  )}
-                </p>
-              </div>
-
-              <CalendarDays
-                size={19}
-                strokeWidth={1.6}
-              />
-            </div>
-
-            {isLoading ? (
-              <EmptyDashboardState
-                message="Loading today's schedule..."
-              />
-            ) : dashboardData
-                .todayBookings
-                .length === 0 ? (
-              <EmptyDashboardState
-                message="No manual bookings scheduled today."
-              />
-            ) : (
-              <div className="crm-today-list">
-                {dashboardData.todayBookings.map(
-                  (booking) => (
-                    <div
-                      className="crm-today-item"
-                      key={booking.id}
-                    >
-                      <strong>
-                        {formatTime(
-                          booking.shoot_time
-                        )}
-                      </strong>
-
-                      <div>
-                        <p>
-                          {
-                            booking.client_name
-                          }
-                        </p>
-
-                        <span>
-                          {
-                            booking.package_title
-                          }
-                        </span>
-                      </div>
-
-                      <span
-                        className={`crm-status-badge crm-status-${getPaymentClass(
-                          booking.payment_status
-                        )}`}
-                      >
-                        {getPaymentLabel(
-                          booking.payment_status
-                        )}
-                      </span>
-                    </div>
-                  )
-                )}
-              </div>
-            )}
-          </article>
-
-          <article className="crm-dashboard-card">
-            <div className="crm-card-heading">
-              <div>
-                <h3>
-                  Recent Activity
-                </h3>
-
-                <p>
-                  Latest manual bookings
-                </p>
-              </div>
-            </div>
-
-            {bookings.length === 0 ? (
-              <EmptyDashboardState
-                message="No recent activity yet."
-              />
-            ) : (
-              <div className="crm-activity-list">
-                {[...bookings]
-                  .reverse()
-                  .slice(0, 5)
-                  .map((booking) => (
-                    <div
-                      className="crm-activity-item"
-                      key={booking.id}
-                    >
-                      <div className="crm-activity-icon">
-                        <CalendarCheck2
-                          size={16}
-                        />
-                      </div>
-
-                      <div>
-                        <strong>
-                          New booking
-                        </strong>
-
-                        <span>
-                          {
-                            booking.client_name
-                          }{" "}
-                          booked{" "}
-                          {
-                            booking.package_title
-                          }
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-              </div>
-            )}
-          </article>
-        </aside>
-      </section>
-    </div>
-  );
-}
-
-export default DashboardTab;

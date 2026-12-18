@@ -1,248 +1,47 @@
-import {
-  LayoutDashboard,
-  CalendarDays,
-  Users,
-  UserRoundSearch,
-  CreditCard,
-  Megaphone,
-  Tags,
-  Workflow,
-  BarChart3,
-  Landmark,
-  Package,
-  BadgePercent,
-  CalendarX2,
-  Image as ImageIcon,
-  Settings as SettingsIcon,
-  Plug,
-} from "lucide-react";
+import { LayoutDashboard, CalendarDays, Users, CreditCard, Package, BadgePercent, Image as ImageIcon, Settings as SettingsIcon, LogOut } from "lucide-react";
 
-const NAVIGATION_GROUPS = [
-  {
-    title: "",
-    items: [
-      {
-        label: "Dashboard",
-        icon: LayoutDashboard,
-        enabled: true,
-      },
-      {
-        label: "Calendar",
-        icon: CalendarDays,
-        enabled: true,
-      },
-    ],
-  },
-  {
-    title: "CRM",
-    items: [
-      {
-        label: "Customers",
-        icon: Users,
-        enabled: true,
-      },
-      {
-        label: "Leads",
-        icon: UserRoundSearch,
-        enabled: false,
-      },
-      {
-        label: "Bookings",
-        icon: CalendarDays,
-        enabled: true,
-      },
-      {
-        label: "Editing Queue",
-        icon: ImageIcon,
-        enabled: true,
-      },
-      {
-        label: "Payments",
-        icon: CreditCard,
-        enabled: false,
-      },
-    ],
-  },
-  {
-    title: "Marketing",
-    items: [
-      {
-        label: "Campaigns",
-        icon: Megaphone,
-        enabled: false,
-      },
-      {
-        label: "Segments",
-        icon: Tags,
-        enabled: false,
-      },
-      {
-        label: "Automations",
-        icon: Workflow,
-        enabled: false,
-      },
-    ],
-  },
-  {
-    title: "Reports",
-    items: [
-      {
-        label: "Overview",
-        icon: BarChart3,
-        enabled: false,
-      },
-      {
-        label: "Revenue",
-        icon: CreditCard,
-        enabled: true,
-      },
-      {
-        label: "Tax / BIR",
-        icon: Landmark,
-        enabled: true,
-      },
-    ],
-  },
-  {
-    title: "Settings",
-    items: [
-      {
-        label: "Packages",
-        icon: Package,
-        enabled: true,
-      },
-      {
-        label: "Discount Codes",
-        icon: BadgePercent,
-        enabled: true,
-      },
-      {
-        label: "Blocked Dates",
-        icon: CalendarX2,
-        enabled: true,
-      },
-      {
-        label: "Settings",
-        icon: SettingsIcon,
-        enabled: true,
-      },
-      {
-        label: "Integrations",
-        icon: Plug,
-        enabled: false,
-      },
-    ],
-  },
+const groups = [
+  { title: "Studio", items: [
+    ["Dashboard", "Overview", LayoutDashboard],
+    ["Calendar", "Calendar", CalendarDays, ["Blocked Dates"]],
+    ["Bookings", "Bookings", CalendarDays],
+    ["Customers", "Clients", Users],
+    ["Editing Queue", "Editing & delivery", ImageIcon],
+  ] },
+  { title: "Business", items: [
+    ["Revenue", "Finances", CreditCard, ["Tax / BIR"]],
+    ["Discount Codes", "Discount codes", BadgePercent],
+    ["Packages", "Packages & services", Package],
+  ] },
 ];
 
-function AdminSidebar({
-  activeTab,
-  onTabChange,
-  isOpen,
-  onClose,
-}) {
-  return (
-    <aside
-  className={[
-    "crm-sidebar",
-    isOpen ? "crm-sidebar-open" : "",
-  ]
-    .filter(Boolean)
-    .join(" ")}
->
-      <div className="crm-sidebar-brand">
-        <img
-          src="/assets/logo-full-black.png"
-          alt="Abelle Studios"
-          className="crm-sidebar-logo"
-        />
-
-        <span className="crm-sidebar-subtitle">
-          Photo Studio
-        </span>
-      </div>
-
-      <nav
-        className="crm-sidebar-navigation"
-        aria-label="Admin navigation"
-      >
-        {NAVIGATION_GROUPS.map(
-          (group, groupIndex) => (
-            <div
-              className="crm-nav-group"
-              key={`${group.title}-${groupIndex}`}
-            >
-              {group.title && (
-                <p className="crm-nav-group-title">
-                  {group.title}
-                </p>
-              )}
-
-              <div className="crm-nav-group-items">
-                {group.items.map((item) => {
-                  const Icon = item.icon;
-                  const isActive =
-                    activeTab === item.label;
-
-                  return (
-                    <button
-                      key={item.label}
-                      type="button"
-                      className={[
-                        "crm-nav-item",
-                        isActive
-                          ? "crm-nav-item-active"
-                          : "",
-                        !item.enabled
-                          ? "crm-nav-item-disabled"
-                          : "",
-                      ]
-                        .filter(Boolean)
-                        .join(" ")}
-onClick={() => {
-  if (item.enabled) {
-    onTabChange(item.label);
-    onClose?.();
+export default function AdminSidebar({ activeTab, onTabChange, isOpen, onClose, onLogout, isSigningOut }) {
+  function renderItem([key, label, Icon, children = []]) {
+    const active = activeTab === key || children.includes(activeTab);
+    return <button key={key} type="button" className={`crm-nav-item ${active ? "crm-nav-item-active" : ""}`} aria-current={active ? "page" : undefined} onClick={() => { onTabChange(key); onClose?.(); }}>
+      <span className="crm-nav-item-icon"><Icon size={18} strokeWidth={1.7} /></span>
+      <span className="crm-nav-item-label">{label}</span>
+    </button>;
   }
-}}
-                      disabled={!item.enabled}
-                      aria-current={
-                        isActive
-                          ? "page"
-                          : undefined
-                      }
-                    >
-                      <span className="crm-nav-item-icon">
-                        <Icon
-                          size={18}
-                          strokeWidth={1.8}
-                        />
-                      </span>
-
-                      <span className="crm-nav-item-label">
-                        {item.label}
-                      </span>
-
-                      {!item.enabled && (
-                        <span className="crm-coming-soon">
-                          Soon
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )
-        )}
+  return (
+    <aside className={`crm-sidebar ${isOpen ? "crm-sidebar-open" : ""}`}>
+      <div className="crm-sidebar-brand">
+        <img src="/assets/logo-full-black.png" alt="Abelle Studios" className="crm-sidebar-logo" />
+        <span className="crm-sidebar-subtitle">Studio management</span>
+      </div>
+      <nav className="crm-sidebar-navigation" aria-label="Admin navigation">
+        {groups.map(group => <div className="crm-nav-group" key={group.title}>
+          <p className="crm-nav-group-title">{group.title}</p>
+          <div className="crm-nav-group-items">{group.items.map(renderItem)}</div>
+        </div>)}
       </nav>
-
       <div className="crm-sidebar-footer">
-        <p>Abelle Studios CRM</p>
-        <span>Admin workspace</span>
+        {renderItem(["Settings", "Settings", SettingsIcon])}
+        <button type="button" className="crm-nav-item crm-logout-button" onClick={onLogout} disabled={isSigningOut}>
+          <span className="crm-nav-item-icon"><LogOut size={18} strokeWidth={1.7} /></span>
+          <span className="crm-nav-item-label">{isSigningOut ? "Signing out…" : "Log out"}</span>
+        </button>
       </div>
     </aside>
   );
 }
-
-export default AdminSidebar;
