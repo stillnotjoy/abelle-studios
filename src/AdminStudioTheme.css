@@ -35,6 +35,10 @@
 .crm-admin-shell .crm-studio-breadcrumb strong { color: #22262b; font-weight: 600; overflow-wrap: anywhere; }
 .crm-admin-shell .crm-topbar-icon-button { background: #fff; border: 1px solid #e5e7e8; color: #343b43; border-radius: 8px; }
 .crm-admin-shell .crm-user-avatar { background: #343b43; color: #fff; }
+.crm-admin-shell .crm-user-details { align-content: center; gap: 2px; text-align: left; }
+.crm-admin-shell .crm-user-details strong, .crm-admin-shell .crm-user-details span { display: block; margin: 0; padding: 0; line-height: 1.15; }
+.crm-admin-shell .crm-user-details strong { font-size: 13px; }
+.crm-admin-shell .crm-user-details span { font-size: 11px; }
 .crm-admin-shell .crm-mobile-logout { display: none; }
 .crm-admin-shell .crm-page-content { padding: 28px 30px 38px; }
 .crm-admin-shell .crm-page-header h1 { font-family: Georgia, serif; font-weight: 400; color: #17191c; letter-spacing: -.025em; }
