@@ -182,6 +182,9 @@ function getCommonBookingPayload(
           booking.paymentMethod
       ),
 
+    paymentOption: cleanText(booking.payment_option || booking.paymentOption),
+    holdExpiresAt: cleanText(booking.calendar_hold_expires_at || booking.holdExpiresAt),
+
     paymentReference:
       cleanText(
         booking.payment_reference ||
@@ -217,6 +220,10 @@ export async function createManualCalendarBooking(
       getCommonBookingPayload(booking)
     )
   );
+}
+
+export async function sendDirectBookingNotification(booking) {
+  return callCalendarBridge("notify_direct_booking", getCommonBookingPayload(booking));
 }
 
 export async function sendPendingBookingNotification(

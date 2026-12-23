@@ -1497,10 +1497,25 @@ function BookingsTab({
         return;
       }
 
-      const confirmed =
-        window.confirm(
-          `Have you verified the customer's GCash payment for "${booking.client_name}"?\n\nThis will confirm the booking and send the customer's confirmation email and SMS.`
-        );
+      const option = String(booking.payment_option || "").toLowerCase();
+      const isOnline = option === "online_transfer";
+      const isCash = option === "cash_at_studio";
+      let verifiedMethod = isCash ? "CASH" : "GCASH";
+      if (isOnline) {
+        const method = window.prompt("Which payment did you verify? Enter GCASH or GOTYME.", "");
+        if (method === null) return;
+        const normalized = method.trim().toUpperCase();
+        if (!["GCASH", "GOTYME"].includes(normalized)) {
+          alert("Please enter GCASH or GOTYME.");
+          return;
+        }
+        verifiedMethod = normalized === "GOTYME" ? "BANK_TRANSFER" : "GCASH";
+      }
+      const paymentLabel = verifiedMethod === "BANK_TRANSFER" ? "GoTyme" : verifiedMethod === "CASH" ? "cash" : "GCash";
+      const requiredAmount = isOnline || isCash ? Number(booking.package_price || 0) : Number(booking.deposit_due || 0);
+      const confirmed = window.confirm(
+        `Have you verified ${paymentLabel} payment of ₱${requiredAmount.toLocaleString("en-PH")} for "${booking.client_name}"?\n\nThis will confirm the booking and send the customer's confirmation email and SMS.`
+      );
 
       if (!confirmed) {
         return;
@@ -1522,6 +1537,7 @@ function BookingsTab({
             body: JSON.stringify({
               action: "confirm_booking",
               id: booking.id,
+              paymentMethod: verifiedMethod,
             }),
           }
         );
@@ -2043,6 +2059,8 @@ function BookingsTab({
                           {booking.booking_status ||
                             "Confirmed"}
                         </span>
+                        {booking.payment_option === "cash_at_studio" && <span>Cash in office</span>}
+                        {booking.payment_option === "online_transfer" && <span>Online payment</span>}
                       </div>
                     </div>
 

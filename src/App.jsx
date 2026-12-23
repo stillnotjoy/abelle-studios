@@ -220,17 +220,9 @@ function calculateBookingPayment(
     safePrice
   );
 
-  const isFullOnline =
-    paymentOption === "full_online";
-
-  const amountDueToday = isFullOnline
-    ? safePrice
-    : safeDeposit;
-
-  const remainingBalance = Math.max(
-    safePrice - amountDueToday,
-    0
-  );
+  // Both customer payment choices require the full package price.
+  const amountDueToday = safePrice;
+  const remainingBalance = 0;
 
   return {
     amountDueToday,
@@ -323,13 +315,14 @@ const [packagesError, setPackagesError] = useState("");
     email: "",
     notes: "",
   });
-  const [paymentOption, setPaymentOption] = useState("dp_gcash_balance_instudio");
+  const [paymentOption, setPaymentOption] = useState("online_transfer");
   const [bookedTimes, setBookedTimes] = useState([]);
   const [isCheckingSlots, setIsCheckingSlots] = useState(false);
   const [discountCode, setDiscountCode] = useState("");
   const [validatedDiscount, setValidatedDiscount] = useState(null);
   const [discountMessage, setDiscountMessage] = useState("");
   const [isCheckingDiscount, setIsCheckingDiscount] = useState(false);
+  const [isSubmittingBooking, setIsSubmittingBooking] = useState(false);
 
 const bookingPackages = useMemo(
   () =>
@@ -450,7 +443,7 @@ const selectedPackagePrice =
   const discountAmount = validatedDiscount?.discountAmount || 0;
 
   const discountedAmountDueToday =
-    paymentOption === "full_online"
+    paymentOption === "online_transfer"
       ? Math.max(rawPaymentSummary.amountDueToday - discountAmount, 0)
       : rawPaymentSummary.amountDueToday;
 
@@ -524,7 +517,7 @@ const selectedPackagePrice =
     setValidatedDiscount(null);
     setDiscountMessage("");
 
-    if (paymentOption !== "full_online") {
+    if (paymentOption !== "online_transfer") {
       setDiscountCode("");
     }
   }, [selectedBookingPackage?.id, paymentOption]);
@@ -576,7 +569,7 @@ const selectedPackagePrice =
       return;
     }
 
-    if (paymentOption !== "full_online") {
+    if (paymentOption !== "online_transfer") {
       setValidatedDiscount(null);
       setDiscountMessage("Discount codes are available for full online payment only.");
       return;
@@ -633,11 +626,13 @@ const response = await fetch("/api/create-booking-request?action=validate_discou
   const submitBookingPreview = async (event) => {
     event.preventDefault();
 
+    if (isSubmittingBooking) return;
     if (!bookingForm.time) {
       alert("Please choose an available time before continuing.");
       return;
     }
 
+    setIsSubmittingBooking(true);
     try {
       const basePayload = {
         packageId: selectedBookingPackage.id,
@@ -656,62 +651,33 @@ const response = await fetch("/api/create-booking-request?action=validate_discou
         discountAmount: paymentSummary.discountAmount,
       };
 
-      if (paymentOption === "full_online") {
-        const response = await fetch("/api/create-checkout", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify(basePayload),
-        });
-
-        const responseText = await response.text();
-
-        let data = {};
-        try {
-          data = responseText ? JSON.parse(responseText) : {};
-        } catch (error) {
-          console.error("Non-JSON API response:", responseText);
-          throw new Error("The checkout API did not return a valid response.");
-        }
-
-        if (!response.ok) {
-          console.error("Checkout API error:", data);
-          throw new Error(data.error || "Unable to create checkout.");
-        }
-
-        if (!data.checkoutUrl) {
-          console.error("Missing checkoutUrl:", data);
-          throw new Error("Checkout link was not created.");
-        }
-
-        window.location.href = data.checkoutUrl;
-        return;
-      }
-
       const response = await fetch("/api/create-booking-request", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({
-          ...basePayload,
-          paymentOption: "dp_gcash_balance_instudio",
-        }),
+        body: JSON.stringify(basePayload),
       });
 
       const data = await response.json();
 
       if (!response.ok) {
         console.error(data);
-        alert("Sorry, we could not submit your booking request. Please try again.");
+        alert(data.error || "Sorry, we could not submit your booking request. Please try again.");
         return;
       }
 
-      window.location.href = `/?booking=requested&ref=${data.bookingReference}`;
+      const params = new URLSearchParams({
+        booking: "requested", ref: data.bookingReference,
+        payment: paymentOption === "cash_at_studio" ? "cash" : "online",
+        instructions: data.emailMode || "unavailable",
+      });
+      window.location.href = `/?${params.toString()}`;
     } catch (error) {
-      console.error("Frontend checkout error:", error);
-      alert(`Checkout error: ${error.message}`);
+      console.error("Booking request error:", error);
+      alert(`Booking request error: ${error.message}`);
+    } finally {
+      setIsSubmittingBooking(false);
     }
   };
 
@@ -738,6 +704,7 @@ const response = await fetch("/api/create-booking-request?action=validate_discou
     checkDiscountCode,
     paymentSummary,
     submitBookingPreview,
+    isSubmittingBooking,
   };
 
   if (bookingStatus === "requested") {
@@ -746,6 +713,9 @@ const response = await fetch("/api/create-booking-request?action=validate_discou
         ? new URLSearchParams(window.location.search).get("ref")
         : "";
 
+    const params = new URLSearchParams(window.location.search);
+    const isCash = params.get("payment") === "cash";
+    const emailMode = params.get("instructions");
     return (
       <main className="site">
         <style>{css}</style>
@@ -755,13 +725,15 @@ const response = await fetch("/api/create-booking-request?action=validate_discou
             <p className="eyebrow">Booking Request Received</p>
             <h1>Thank you. We received your booking request.</h1>
             <p>
-  Your selected slot has been temporarily reserved for 2 hours.
-  We’ll send the GCash payment details to your email shortly.
-  Please complete the required deposit and send your proof of
-  payment through Messenger within the 2-hour hold period.
-  If payment is not received and verified in time, the hold will
-  expire automatically and the slot may become available again.
-</p>
+              {isCash
+                ? "Your request is pending studio approval. Please pay the full package price in cash at our office. Your chosen schedule is confirmed only after the studio verifies payment."
+                : "Your requested slot is held for 2 hours. Pay the full amount using GCash or GoTyme and send your payment proof with the booking reference. The studio must verify payment before confirming your booking."}
+            </p>
+            {emailMode === "direct" ? (
+              <p>{isCash ? "Check your email for your booking request details." : "Check your email for both payment QR codes. Choose one payment method only."}</p>
+            ) : (
+              <p>{emailMode === "legacy" && !isCash ? "Check your email for payment instructions. If the GoTyme QR is not included, message us for it before paying." : "Please contact the studio with your booking reference for payment instructions or if your email does not arrive."}</p>
+            )}
 
             {bookingReference && (
               <p>
@@ -798,9 +770,8 @@ const response = await fetch("/api/create-booking-request?action=validate_discou
             <p className="eyebrow">Booking Confirmed</p>
             <h1>Thank you for booking with Abelle Studios.</h1>
             <p>
-              Your payment has been received and your shoot is now confirmed.
-              Please check your email for the full booking details and calendar
-              options.
+              Please check your confirmation email for your booking status and schedule.
+              If you have not received confirmation, contact the studio with your booking reference.
             </p>
 
             <div className="thank-you-actions">

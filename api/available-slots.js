@@ -17,7 +17,7 @@ const NON_BLOCKING_BOOKING_STATUSES = new Set([
   "REJECTED",
 ]);
 
-async function getCrmBookedTimes(date) {
+export async function getCrmBookedTimes(date) {
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
     throw new Error(
       "Supabase environment variables are missing."
@@ -26,7 +26,7 @@ async function getCrmBookedTimes(date) {
 
   const url =
     `${SUPABASE_URL}/rest/v1/manual_bookings` +
-    `?select=shoot_time,booking_status,calendar_hold_expires_at` +
+    `?select=shoot_time,booking_status,calendar_hold_expires_at,payment_option` +
     `&shoot_date=eq.${encodeURIComponent(date)}`;
 
   const crmResponse = await fetch(url, {
@@ -89,6 +89,7 @@ async function getCrmBookedTimes(date) {
         status ===
           "PENDING DP PAYMENT";
 
+      if (isPending && row.payment_option === "cash_at_studio") return false;
       if (
         isPending &&
         holdExpiresAt &&

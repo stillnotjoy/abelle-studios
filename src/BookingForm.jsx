@@ -21,13 +21,13 @@ export default function BookingForm({
   submitBookingPreview,
   selectedPackagePrice,
   selectedPackageDeposit,
+  isSubmittingBooking,
 }) {
   return (
     <>
       <p className="drawer-intro">
         Choose your package, preferred date, and available time. Your
-        selected slot will be secured once the required payment has been
-        received.
+        booking will be confirmed only after the studio verifies your full payment.
       </p>
 
       <form className="drawer-form" onSubmit={submitBookingPreview}>
@@ -167,62 +167,20 @@ export default function BookingForm({
           <span className="drawer-field-title">Choose your payment option</span>
 
           <div className="payment-options">
-            <label
-              className={
-                paymentOption === "full_online"
-                  ? "payment-option-card active"
-                  : "payment-option-card"
-              }
-            >
-              <input
-                type="radio"
-                name="paymentOption"
-                value="full_online"
-                checked={paymentOption === "full_online"}
-                onChange={(event) => setPaymentOption(event.target.value)}
-              />
-              <span>
-                <strong>
-                  Pay in full online — QR Ph or Card
-                </strong>
-                <small>
-                  Choose QR Ph or Visa/Mastercard on PayMongo. Card
-                  payments may require 3D Secure authentication. Online
-                  processing fees are added at checkout, and your booking
-                  is confirmed automatically after payment.
-                </small>
-              </span>
-            </label>
-
-            <label
-              className={
-                paymentOption === "dp_gcash_balance_instudio"
-                  ? "payment-option-card active"
-                  : "payment-option-card"
-              }
-            >
-              <input
-                type="radio"
-                name="paymentOption"
-                value="dp_gcash_balance_instudio"
-                checked={paymentOption === "dp_gcash_balance_instudio"}
-                onChange={(event) => setPaymentOption(event.target.value)}
-              />
-              <span>
-                <strong>Pay deposit via GCash</strong>
-<small>
-  Pay ₱{selectedPackageDeposit.toLocaleString()} via GCash
-  to secure your booking. Your selected slot will be held
-  for 2 hours from the time you submit this request. If we
-  do not receive your payment proof within 2 hours, the hold
-  will automatically expire and the slot may become available
-  to another client.
-</small>
-              </span>
-            </label>
+            {[
+              { value: "cash_at_studio", label: "Pay cash in the office", description: "Pay the full package price at Abelle Studios. Your requested schedule is subject to availability and staff approval after payment." },
+              { value: "online_transfer", label: "Pay online", description: "Pay the full package price via GCash or GoTyme. Payment instructions will be emailed to you. Send your proof of payment within the 2-hour hold period; the studio will verify it before confirming your session." },
+            ].map((option) => (
+              <label className={paymentOption === option.value ? "payment-option-card active" : "payment-option-card"} key={option.value}>
+                <input type="radio" name="paymentOption" value={option.value}
+                  checked={paymentOption === option.value}
+                  onChange={(event) => setPaymentOption(event.target.value)} />
+                <span><strong>{option.label}</strong><small>{option.description}</small></span>
+              </label>
+            ))}
           </div>
 
-        {paymentOption === "full_online" && (
+        {paymentOption === "online_transfer" && (
   <div className="discount-code-box">
     <label htmlFor="discountCode">Discount Code</label>
     <input
@@ -273,35 +231,31 @@ export default function BookingForm({
           <div>
             <span>Payment method</span>
             <strong>
-              {paymentOption === "full_online"
-                ? "PayMongo — QR Ph or Card"
-: "GCash deposit"}                  </strong>
+              {paymentOption === "online_transfer" ? "Online — GCash or GoTyme" : "Cash at the office"}
+            </strong>
           </div>
 
           <div className="drawer-payment-total">
             <span>
-              {paymentOption === "full_online"
-                ? "Full payment now"
-: "Deposit due now"}                  </span>
+              {paymentOption === "online_transfer" ? "Full payment due" : "Full price payable at office"}
+            </span>
             <strong>₱{paymentSummary.amountDueToday.toLocaleString()}</strong>
           </div>
 
           <div>
-            <span>Remaining balance</span>
+            <span>Balance after payment</span>
             <strong>₱{paymentSummary.remainingBalance.toLocaleString()}</strong>
           </div>
         </div>
 
-        <button className="btn btn-dark full" disabled={!bookingForm.time}>
-          {paymentOption === "full_online"
-            ? "Continue to PayMongo Checkout"
-            : "Submit Booking Request"}
+        <button className="btn btn-dark full" disabled={!bookingForm.time || isSubmittingBooking}>
+          {isSubmittingBooking ? "Submitting..." : "Submit Booking Request"}
         </button>
 
         <p className="drawer-small-note">
-          {paymentOption === "full_online"
-            ? "You will be redirected to PayMongo to choose QR Ph or Card. Card authentication is handled securely by PayMongo. Online processing fees are added at checkout."
-            : "We’ll email the GCash payment details after receiving your request. Your selected slot will be held for 2 hours only. Please pay the required deposit and send your proof of payment through Messenger before the hold expires."}
+          {paymentOption === "online_transfer"
+            ? "Pay through one of the QR codes provided in your payment instructions. Your booking remains pending until we verify your payment."
+            : "Nothing is charged online. Please pay at the office; your booking remains pending until the studio approves it."}
         </p>
       </form>
     </>

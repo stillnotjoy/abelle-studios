@@ -1283,14 +1283,22 @@ export default async function handler(
         ) {
           return sendJson(res, 409, {
             error:
-              "Only pending website or standalone-form GCash bookings can be confirmed here.",
+              "Only pending public booking requests can be confirmed here.",
           });
         }
 
-        const confirmedAmountPaid =
-          roundCurrency(
-            booking.deposit_due || 0
-          );
+        const paymentOption = cleanText(booking.payment_option).toLowerCase();
+        const isDirectOnline = paymentOption === "online_transfer";
+        const isDirectCash = paymentOption === "cash_at_studio";
+        const isDirect = isDirectOnline || isDirectCash;
+        const verifiedProvider = isDirectCash ? "CASH" :
+          isDirectOnline ? cleanText(body.paymentMethod).toUpperCase() : "GCASH";
+        if (isDirectOnline && !["GCASH", "BANK_TRANSFER"].includes(verifiedProvider)) {
+          return sendJson(res, 400, { error: "Select the verified online payment method: GCash or GoTyme." });
+        }
+        const confirmedAmountPaid = roundCurrency(
+          isDirect ? booking.package_price : booking.deposit_due || 0
+        );
 
         if (
           !Number.isFinite(
@@ -1321,6 +1329,7 @@ export default async function handler(
         const confirmation =
           await confirmPendingCalendarBooking({
             ...booking,
+            payment_provider: verifiedProvider,
             amount_paid:
               confirmedAmountPaid,
             remaining_balance:
@@ -1358,7 +1367,7 @@ export default async function handler(
                 remaining_balance:
                   confirmedBalance,
                 payment_provider:
-                  "GCASH",
+                  verifiedProvider,
                 calendar_event_id:
                   confirmation.eventId,
                 calendar_status:
@@ -1405,15 +1414,15 @@ export default async function handler(
               amount: paymentDifference,
               paymentDate:
                 confirmedAt,
-              paymentMethod: "GCASH",
-              paymentProvider: "GCASH",
+              paymentMethod: verifiedProvider,
+              paymentProvider: verifiedProvider,
               paymentReference:
                 booking.payment_reference ||
                 "",
               source:
-                "GCASH_CONFIRMATION",
+                isDirect ? "DIRECT_BOOKING_CONFIRMATION" : "GCASH_CONFIRMATION",
               notes:
-                "GCash deposit verified when the pending public booking was confirmed.",
+                isDirect ? "Full payment verified by staff when the pending public booking was confirmed." : "GCash deposit verified when the pending public booking was confirmed.",
               idempotencyKey:
                 `gcash-confirmation:${booking.id}`,
             });
