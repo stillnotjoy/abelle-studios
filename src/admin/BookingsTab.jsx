@@ -22,6 +22,7 @@ import {
 import { adminFetch } from "./adminApi";
 import { isConfirmablePublicBooking } from "../../lib/booking-confirmation.js";
 import "./BookingsCRM.css";
+import { BOOKING_VIEWS, canCompleteShoot, filterBookings, getBookingView, studioToday } from "./bookingFilters.js";
 
 const MANUAL_BOOKING_SLOTS = [
   { label: "9:00 AM", value: "09:00" },
@@ -289,6 +290,16 @@ function BookingsTab({
   const [searchTerm, setSearchTerm] =
     useState("");
 
+  const [bookingView, setBookingView] = useState("UPCOMING");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const [today, setToday] = useState(studioToday);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setToday(studioToday()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   const [
     paymentFilter,
     setPaymentFilter,
@@ -398,49 +409,20 @@ function BookingsTab({
     [bookings]
   );
 
-  const filteredBookings =
-    useMemo(() => {
-      const cleanSearch =
-        searchTerm
-          .trim()
-          .toLowerCase();
+  const viewCounts = useMemo(() => {
+    const counts = Object.fromEntries(BOOKING_VIEWS.map(({ id }) => [id, 0]));
+    counts.ALL = bookings.length;
+    bookings.forEach((booking) => { counts[getBookingView(booking, today)] += 1; });
+    return counts;
+  }, [bookings, today]);
 
-      return bookings.filter(
-        (booking) => {
-          const matchesFilter =
-            paymentFilter === "ALL" ||
-            booking.payment_status ===
-              paymentFilter;
+  const currentView = BOOKING_VIEWS.find(({ id }) => id === bookingView);
+  const filteredBookings = useMemo(() => filterBookings(bookings, {
+    view: bookingView, today, search: searchTerm, payment: paymentFilter,
+    from: dateFrom, to: dateTo,
+  }), [bookings, bookingView, today, searchTerm, paymentFilter, dateFrom, dateTo]);
 
-          const searchableText = [
-            booking.client_name,
-            booking.booking_reference,
-            booking.package_title,
-            booking.shoot_date,
-            booking.shoot_time,
-            booking.email,
-            booking.phone,
-          ]
-            .join(" ")
-            .toLowerCase();
-
-          const matchesSearch =
-            !cleanSearch ||
-            searchableText.includes(
-              cleanSearch
-            );
-
-          return (
-            matchesFilter &&
-            matchesSearch
-          );
-        }
-      );
-    }, [
-      bookings,
-      paymentFilter,
-      searchTerm,
-    ]);
+  const hasFilters = Boolean(searchTerm || paymentFilter !== "ALL" || dateFrom || dateTo);
 
   const selectedPackage =
     formPackages.find(
@@ -1275,6 +1257,7 @@ function BookingsTab({
         });
 
         await loadBookings();
+        if (!editingBooking) setBookingView(form.isHistoricalBooking ? "COMPLETED" : form.shootDate < today ? "NEEDS_COMPLETION" : "UPCOMING");
 
         alert(
           data.message || (editingBooking
@@ -1775,7 +1758,7 @@ function BookingsTab({
             </strong>
 
             <span className="crm-bookings-stat-caption">
-              Manual studio records
+              All studio bookings
             </span>
           </div>
         </article>
@@ -1842,6 +1825,16 @@ function BookingsTab({
       </div>
 
       <div className="crm-bookings-shell">
+        <nav className="crm-booking-views" aria-label="Booking status filters">
+          {BOOKING_VIEWS.map(({ id, label }) => (
+            <button type="button" key={id}
+              aria-pressed={bookingView === id}
+              className="crm-booking-view"
+              onClick={() => setBookingView(id)}>
+              {label} <span className="crm-booking-view-count">{isLoading ? "…" : viewCounts[id]}</span>
+            </button>
+          ))}
+        </nav>
         <div className="crm-bookings-toolbar">
           <div className="crm-bookings-toolbar-left">
             <label className="crm-bookings-search">
@@ -1852,6 +1845,7 @@ function BookingsTab({
 
               <input
                 type="search"
+                aria-label="Search bookings"
                 value={searchTerm}
                 onChange={(event) =>
                   setSearchTerm(
@@ -1864,6 +1858,7 @@ function BookingsTab({
 
             <select
               className="crm-bookings-filter"
+              aria-label="Payment status"
               value={paymentFilter}
               onChange={(event) =>
                 setPaymentFilter(
@@ -1908,20 +1903,26 @@ function BookingsTab({
           </button>
         </div>
 
+        <div className="crm-booking-date-filters">
+          <label>From <input type="date" aria-label="From date" value={dateFrom} max={dateTo || undefined}
+            onChange={(event) => setDateFrom(event.target.value)} /></label>
+          <label>To <input type="date" aria-label="To date" value={dateTo} min={dateFrom || undefined}
+            onChange={(event) => setDateTo(event.target.value)} /></label>
+          {hasFilters && <button type="button" onClick={() => {
+            setSearchTerm(""); setPaymentFilter("ALL"); setDateFrom(""); setDateTo("");
+          }}>Clear filters</button>}
+        </div>
+
         <div className="crm-bookings-list-heading">
           <div>
-            <h2>Manual bookings</h2>
-
-            <p>
-              Manage studio schedules and
-              payment collection.
-            </p>
+            <h2>{bookingView === "NEEDS_COMPLETION" ? "Shoots needing completion" : `${currentView.label} bookings`}</h2>
+            <p>{currentView.description}</p>
           </div>
 
           <span className="crm-bookings-results-count">
             Showing{" "}
             {filteredBookings.length} of{" "}
-            {bookings.length}
+            {viewCounts[bookingView]}
           </span>
         </div>
 
@@ -1948,9 +1949,9 @@ function BookingsTab({
             <h3>No bookings found</h3>
 
             <p>
-              No manual bookings match
-              your current search or
-              payment filter.
+              {dateFrom && dateTo && dateFrom > dateTo
+                ? "Choose an end date on or after the start date."
+                : hasFilters ? "No bookings match your current filters." : "No bookings in this view."}
             </p>
           </div>
         ) : (
@@ -1977,6 +1978,9 @@ function BookingsTab({
                     "PAID" ||
                   bookingBalance <= 0;
 
+                const rowView = getBookingView(booking, today);
+                const completed = rowView === "COMPLETED";
+                const canComplete = canCompleteShoot(booking, today);
                 const postProductionLabel =
                   booking.post_production_status ===
                   "DELIVERED"
@@ -2054,10 +2058,11 @@ function BookingsTab({
                         <span>
                           {formatBookingTime(
                             booking.shoot_time
-                          )}{" "}
-                          ·{" "}
-                          {booking.booking_status ||
-                            "Confirmed"}
+                          )}
+                        </span>
+                        <span className={`crm-shoot-status is-${rowView.toLowerCase().replaceAll("_", "-")}`}>
+                          {rowView === "UPCOMING" ? "Confirmed" : rowView === "NEEDS_COMPLETION" ? "Needs completion" :
+                            rowView === "COMPLETED" ? "Shoot completed" : booking.booking_status || rowView}
                         </span>
                         {booking.payment_option === "cash_at_studio" && <span>Cash in office</span>}
                         {booking.payment_option === "online_transfer" && <span>Online payment</span>}
@@ -2164,33 +2169,23 @@ function BookingsTab({
       Edit
     </button>
 
+    {canComplete && (
+      <button type="button" className="crm-booking-action crm-complete-shoot"
+        onClick={() => markShootComplete(booking)}
+        disabled={markingShootCompleteId === booking.id}>
+        <CheckCircle2 size={14} />
+        {markingShootCompleteId === booking.id ? "Updating..." : "Complete shoot"}
+      </button>
+    )}
+
     <details className="crm-booking-more">
       <summary aria-label={`More actions for ${booking.client_name}`} title="More booking actions">⋯</summary>
       <div className="crm-booking-more-menu">
-  {booking.shoot_status === "COMPLETED" ? (
+  {completed && (
     <span className="crm-booking-paid-label">
       <CheckCircle2 size={14} />
       {postProductionLabel}
     </span>
-  ) : (
-    <button
-      type="button"
-      className="crm-booking-action is-payment"
-      onClick={() =>
-        markShootComplete(booking)
-      }
-      disabled={
-        markingShootCompleteId ===
-        booking.id
-      }
-    >
-      <CheckCircle2 size={14} />
-
-      {markingShootCompleteId ===
-      booking.id
-        ? "Updating..."
-        : "Mark Shoot Complete"}
-    </button>
   )}
 
   {!isFullyPaid ? (
@@ -3202,3 +3197,4 @@ function BookingsTab({
 }
 
 export default BookingsTab;
+

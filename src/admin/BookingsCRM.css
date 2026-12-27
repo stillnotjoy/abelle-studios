@@ -849,3 +849,73 @@
     width: 100%;
   }
 }
+
+
+/* Lifecycle views — deliberately separate from payment status. */
+.crm-booking-views {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 15px 20px;
+  border-bottom: 1px solid var(--crm-border);
+}
+.crm-booking-view {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 7px 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: #fff;
+  color: #626a70;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.crm-booking-view:hover { background: #f3f4f4; color: #22262b; }
+.crm-booking-view[aria-pressed="true"] { background: #22262b; border-color: #22262b; color: #fff; }
+.crm-booking-view-count {
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-size: 11px;
+  background: #e9ebec;
+  color: #444d54;
+  font-variant-numeric: tabular-nums;
+}
+.crm-booking-view[aria-pressed="true"] .crm-booking-view-count { background: #41474e; color: #fff; }
+.crm-booking-view:focus-visible, .crm-booking-date-filters :focus-visible {
+  outline: 2px solid #55705a;
+  outline-offset: 2px;
+}
+.crm-booking-date-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--crm-border);
+}
+.crm-booking-date-filters label { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #626a70; }
+.crm-booking-date-filters input { box-sizing: border-box; min-height: 36px; max-width: 100%; border: 1px solid var(--crm-border-strong); border-radius: 7px; padding: 6px 9px; font: inherit; color: #22262b; background: #fff; }
+.crm-booking-date-filters button { font: inherit; font-size: 12px; color: #343b43; cursor: pointer; text-decoration: underline; border: 0; background: transparent; }
+.crm-booking-detail .crm-shoot-status { display: inline-flex; align-self: flex-start; width: fit-content; max-width: 100%; white-space: normal; overflow-wrap: anywhere; padding: 3px 7px; border-radius: 5px; font-size: 10px; font-weight: 600; color: #4b565f; background: #eef0f1; }
+.crm-booking-detail .crm-shoot-status.is-completed { color: #375b40; background: #e8eee7; }
+.crm-booking-detail .crm-shoot-status.is-needs-completion,
+.crm-booking-detail .crm-shoot-status.is-pending { color: #805b22; background: #f8f1e3; }
+.crm-booking-detail .crm-shoot-status.is-cancelled { color: #626a70; background: #f0f1f2; }
+.crm-admin-shell .crm-booking-actions > .crm-complete-shoot {
+  width: 100%; height: auto; min-height: 30px; white-space: normal; line-height: 1.2;
+  background: #e8eee7; border: 1px solid #d5e0d5; color: #375b40; font-size: 10px;
+}
+.crm-admin-shell .crm-booking-actions > .crm-complete-shoot:hover:not(:disabled) { background: #dce7dc; }
+@media (max-width: 520px) {
+  .crm-booking-views, .crm-booking-date-filters { padding-inline: 15px; }
+  .crm-booking-view { flex: 1 1 auto; }
+  .crm-booking-date-filters label { flex: 1 1 100%; justify-content: space-between; }
+  .crm-booking-date-filters input { flex: 1; min-width: 0; }
+}
