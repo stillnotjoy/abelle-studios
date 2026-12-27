@@ -919,3 +919,131 @@
   .crm-booking-date-filters label { flex: 1 1 100%; justify-content: space-between; }
   .crm-booking-date-filters input { flex: 1; min-width: 0; }
 }
+
+/* Manual booking: one calm white surface, consistent controls and clear sections. */
+.crm-admin-shell .crm-manual-booking-drawer {
+  width: min(660px, 100vw);
+  height: 100dvh;
+  background: #fff;
+  padding: 28px 30px 0;
+  box-sizing: border-box;
+  box-shadow: -12px 0 40px rgba(23,25,28,.12);
+}
+.crm-manual-booking-drawer .admin-drawer-header {
+  padding: 0 50px 17px 0;
+  margin: 0;
+  text-align: left;
+  border-bottom: 1px solid #e5e7e8;
+}
+.crm-manual-booking-drawer .admin-drawer-header .admin-eyebrow {
+  color: #626a70; margin: 0 0 8px; text-align: left;
+}
+.crm-manual-booking-drawer .admin-drawer-header h2 {
+  font-size: clamp(26px, 4vw, 37px);
+  letter-spacing: -.035em;
+  line-height: 1.14;
+  text-align: left;
+}
+.crm-manual-booking-drawer .admin-drawer-close {
+  width: 38px; height: 38px; border-radius: 8px; color: #343b43; border-color: #e1e3e5;
+}
+.crm-manual-booking-drawer .admin-drawer-intro {
+  padding: 12px 0 0; margin: 0 0 20px; max-width: none;
+  text-align: left; border: 0; background: none; color: #626a70; font-size: 13px;
+}
+.crm-admin-shell .crm-manual-booking-drawer .manual-booking-form {
+  margin: 0; padding: 0; background: #fff; border: 0; box-shadow: none; gap: 15px;
+  width: 100%; min-width: 0;
+}
+.crm-manual-booking-drawer .admin-form-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; min-width: 0;
+}
+.crm-manual-booking-drawer .manual-booking-form label {
+  gap: 7px; min-width: 0; text-transform: none; letter-spacing: 0;
+  font-size: 12px; font-weight: 600; color: #343b43 !important;
+}
+.crm-admin-shell .crm-manual-booking-drawer .manual-booking-form :is(input:not([type="checkbox"]), select, textarea) {
+  box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%;
+  min-height: 46px; border: 1px solid #dce0e3; border-radius: 9px;
+  background-color: #fff; color: #22262b !important; padding-inline-start: 13px;
+  font-size: 13px; font-weight: 400; letter-spacing: 0;
+  transition: border-color .16s ease, box-shadow .16s ease;
+}
+.crm-admin-shell .crm-manual-booking-drawer .manual-booking-form select { padding-inline-end: 40px; }
+.crm-admin-shell .crm-manual-booking-drawer .manual-booking-form input[type="date"] { padding-inline-end: 13px; }
+.crm-admin-shell .crm-manual-booking-drawer .manual-booking-form :is(input, select, textarea):focus {
+  outline: none; border-color: #7d9483; box-shadow: 0 0 0 3px #e8eee7;
+}
+.crm-admin-shell .crm-manual-booking-drawer .manual-booking-form :is(input, select):disabled {
+  opacity: 1; color: #666e73 !important; background-color: #f6f7f7; cursor: not-allowed;
+}
+.crm-booking-section-title {
+  margin: 6px 0 0; padding-top: 15px; border-top: 1px solid #e8eaeb;
+  font: inherit; color: #22262b; font-size: 13px; font-weight: 700;
+}
+.crm-manual-booking-drawer .historical-booking-toggle {
+  grid-template-columns: 18px minmax(0,1fr); align-items: start;
+  border: 1px solid #e1e4e5; padding: 12px 14px; background: #f7f8f7; border-radius: 9px;
+}
+.crm-manual-booking-drawer .historical-booking-toggle.is-active { border-color: #c5d3c7; background: #e8eee7; box-shadow: none; }
+.crm-manual-booking-drawer .historical-booking-toggle input { width: 16px; height: 16px; min-height: 0; accent-color: #55705a; }
+.crm-manual-booking-drawer .historical-booking-toggle small { font-size: 11px; }
+.crm-manual-booking-drawer .manual-booking-extras {
+  background: #f7f8f8; border-color: #e5e7e8; border-radius: 10px; padding: 13px 14px; gap: 11px;
+}
+.crm-manual-booking-drawer .manual-booking-extras-header { gap: 10px; }
+.crm-manual-booking-drawer .manual-booking-extras-header > div:first-child { gap: 3px; }
+.crm-manual-booking-drawer .manual-booking-extras-actions { display: flex; flex-wrap: wrap; }
+.crm-manual-booking-drawer .manual-booking-extras-actions button {
+  width: auto; min-height: 36px; border: 1px solid #dce0e3; border-radius: 7px; color: #343b43; padding-inline: 10px; font-size: 12px;
+}
+.crm-manual-booking-drawer .manual-booking-extras-actions button:hover { background: #e8eee7; border-color: #c5d3c7; color: #375b40; }
+.crm-manual-booking-drawer .manual-booking-extra-row { border-color: #e1e4e5; padding: 10px; }
+.crm-manual-booking-drawer .manual-booking-extras-total { border-color: #e1e4e5; }
+.crm-manual-booking-drawer .manual-booking-summary {
+  border: 1px solid #e1e4e5; border-radius: 10px; gap: 0; overflow: hidden;
+  background: #f7f8f7; grid-template-columns: repeat(3, minmax(0,1fr));
+}
+.crm-manual-booking-drawer .manual-booking-summary div {
+  border: 0; padding: 13px; background: transparent; min-width: 0;
+}
+.crm-manual-booking-drawer .manual-booking-summary div + div { border-left: 1px solid #e1e4e5; }
+.crm-manual-booking-drawer .manual-booking-summary span {
+  font-size: 11px; text-transform: none; letter-spacing: 0; color: #626a70 !important;
+}
+.crm-manual-booking-drawer .manual-booking-summary strong {
+  font-size: clamp(15px, 3vw, 19px); overflow-wrap: anywhere; color: #22262b !important;
+}
+.crm-booking-form-footer {
+  position: sticky; bottom: 0; z-index: 2; background: #fff;
+  border-top: 1px solid #e1e4e5; padding: 12px 0 18px; margin-top: 4px;
+  box-shadow: 0 -8px 14px rgba(255,255,255,.95);
+}
+.crm-booking-draft-hint { margin: 0 0 10px; color: #626a70; font-size: 11px; line-height: 1.4; }
+.crm-booking-form-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
+.crm-admin-shell .crm-booking-form-buttons .admin-btn {
+  min-height: 43px; border-radius: 8px; padding: 10px 14px; text-transform: none;
+  letter-spacing: 0; font-size: 13px; white-space: normal; flex: 1 1 auto;
+}
+.crm-admin-shell .crm-booking-form-buttons .admin-btn-primary { background: #22262b; border-color: #22262b; color: #fff; flex: 2 1 auto; }
+.crm-admin-shell .crm-booking-form-buttons .admin-btn-secondary { background: #fff; border-color: #dce0e3; color: #343b43; }
+.crm-admin-shell .crm-booking-form-buttons .crm-save-draft { background: #f7f8f7; }
+.crm-drafts-list { display: grid; gap: 10px; padding: 0 18px 18px; }
+.crm-draft-notice { display:flex; align-items:center; gap:8px; margin:0; padding:10px 12px; border-radius:8px; background:#e8eee7; color:#375b40; font-size:12px; }
+.crm-draft-card { display:flex; justify-content:space-between; align-items:center; gap:14px; border:1px solid #e1e4e5; border-radius:10px; background:#fff; padding:14px; }
+.crm-draft-client { display:grid; gap:5px; min-width:0; overflow-wrap:anywhere; }
+.crm-draft-client strong { color:#22262b; font-size:14px; }
+.crm-draft-client span, .crm-draft-client small { color:#626a70; font-size:12px; }
+.crm-draft-client .crm-draft-badge { background:#edf0f2; color:#343b43; font-size:10px; font-weight:600; border-radius:5px; padding:3px 7px; width:fit-content; }
+.crm-draft-actions { display:flex; align-items:center; gap:8px; flex-shrink:0; }
+.crm-admin-shell .crm-draft-actions .admin-btn { display:inline-flex; align-items:center; gap:6px; border-radius:7px; font-size:12px; min-height:36px; text-transform:none; letter-spacing:0; }
+.crm-draft-discard { display:grid; place-items:center; border:0; background:transparent; color:#626a70; width:36px; height:36px; cursor:pointer; border-radius:7px; }
+.crm-draft-discard:hover { background:#fbefef; color:#a52c2c; }
+@media (max-width: 520px) {
+  .crm-admin-shell .crm-manual-booking-drawer { padding:20px 16px 0; }
+  .crm-manual-booking-drawer .admin-form-grid { grid-template-columns: minmax(0,1fr); gap:14px; }
+  .crm-booking-form-buttons .admin-btn { flex-basis:calc(50% - 9px); }
+  .crm-booking-form-buttons .admin-btn:last-child { flex-basis:100%; }
+  .crm-manual-booking-drawer .manual-booking-summary div { padding:10px 7px; }
+  .crm-draft-card { align-items:flex-start; flex-direction:column; }
+}

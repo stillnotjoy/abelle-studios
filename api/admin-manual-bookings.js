@@ -1,6 +1,8 @@
 // api/admin-manual-bookings.js
 
 import { requireAdmin } from "../server/adminAuth.js";
+import { isDraftId, listBookingDrafts, handleDraftAction, markDraftConverted } from "../server/bookingDrafts.js";
+import { getCrmBookedTimes } from "./available-slots.js";
 import { recordPaymentTransaction } from "../server/paymentLedger.js";
 import {
   createManualCalendarBooking,
@@ -963,6 +965,10 @@ export default async function handler(
      * Load all manual bookings.
      */
     if (req.method === "GET") {
+      if (req.query?.view === "drafts") {
+        res.setHeader("Cache-Control", "private, no-store");
+        return sendJson(res, 200, { drafts: await listBookingDrafts(supabaseRequest) });
+      }
       if (
         cleanText(req.query?.view).toLowerCase() ===
         "communications"
@@ -1064,6 +1070,9 @@ export default async function handler(
      */
     if (req.method === "POST") {
       const body = req.body || {};
+      if (["save_draft", "discard_draft"].includes(body.action)) {
+        return await handleDraftAction(body, supabaseRequest, (status, data) => sendJson(res, status, data));
+      }
 
       if (
         cleanText(body.action) ===
@@ -1964,6 +1973,18 @@ export default async function handler(
       /*
        * NORMAL MANUAL BOOKING CREATION
        */
+      const draftId = body.draftId || null;
+      if (draftId) {
+        if (!isDraftId(draftId)) return sendJson(res, 400, { error: "Invalid draft ID." });
+        const prior = await getManualBookingById(draftId);
+        if (prior) {
+          // A lost response or repeat submission must not create a second booking.
+          await markDraftConverted(draftId, supabaseRequest).catch(() => {});
+          return sendJson(res, 200, { booking: prior, message: "This draft was already booked. Check the booking and its calendar and payment status; no duplicate was created." });
+        }
+        const drafts = await supabaseRequest(`booking_drafts?id=eq.${draftId}&status=eq.DRAFT&select=id&limit=1`);
+        if (!drafts.length) return sendJson(res, 409, { error: "This draft is no longer available. Refresh Bookings." });
+      }
       const clientName =
         cleanText(body.clientName);
 
@@ -2501,6 +2522,7 @@ export default async function handler(
 
       const databasePayload = {
         ...databaseBookingPayload,
+        ...(draftId ? { id: draftId } : {}),
         deposit_due: 0,
         confirmed_at:
           isHistoricalBooking
@@ -2512,6 +2534,13 @@ export default async function handler(
             ? "NOT_REQUIRED"
             : "PENDING",
       };
+
+      if (draftId && !isHistoricalBooking) {
+        const booked = await getCrmBookedTimes(shootDate);
+        if (booked.some((time) => time.slice(0, 5) === shootTime)) {
+          return sendJson(res, 409, { error: "This time is no longer available. Your draft is still saved; choose another time." });
+        }
+      }
 
       const created =
         await supabaseRequest(
@@ -2526,6 +2555,14 @@ export default async function handler(
 
       let createdBooking =
         created?.[0] || null;
+      if (draftId && createdBooking) {
+        try {
+          await markDraftConverted(draftId, supabaseRequest);
+        } catch (error) {
+          // The stable booking ID prevents duplicate conversion even if cleanup fails.
+          console.error("Draft conversion cleanup failed");
+        }
+      }
 
       let calendarResult = {
         eventId: "",

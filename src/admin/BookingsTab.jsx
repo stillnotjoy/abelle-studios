@@ -24,6 +24,9 @@ import { isConfirmablePublicBooking } from "../../lib/booking-confirmation.js";
 import "./BookingsCRM.css";
 import { BOOKING_VIEWS, canCompleteShoot, filterBookings, getBookingView, studioToday } from "./bookingFilters.js";
 
+const DRAFT_VIEW = { id: "DRAFTS", label: "Drafts", description: "Unfinished bookings. No slots reserved or notifications sent." };
+const ADMIN_BOOKING_VIEWS = [...BOOKING_VIEWS.slice(0, -1), DRAFT_VIEW, BOOKING_VIEWS.at(-1)];
+
 const MANUAL_BOOKING_SLOTS = [
   { label: "9:00 AM", value: "09:00" },
   { label: "10:00 AM", value: "10:00" },
@@ -271,6 +274,12 @@ function BookingsTab({
 
   const [packages, setPackages] =
     useState([]);
+  const [drafts, setDrafts] = useState([]);
+  const [activeDraft, setActiveDraft] = useState(null);
+  const [draftLoading, setDraftLoading] = useState(true);
+  const [draftError, setDraftError] = useState("");
+  const [draftNotice, setDraftNotice] = useState("");
+  const [discardingDraft, setDiscardingDraft] = useState(null);
 
   const [form, setForm] =
     useState(EMPTY_FORM);
@@ -416,7 +425,12 @@ function BookingsTab({
     return counts;
   }, [bookings, today]);
 
-  const currentView = BOOKING_VIEWS.find(({ id }) => id === bookingView);
+  const isDraftView = bookingView === "DRAFTS";
+  const currentView = ADMIN_BOOKING_VIEWS.find(({ id }) => id === bookingView);
+  const filteredDrafts = drafts.filter(({ form: draft }) => {
+    const name = packages.find(({ id }) => String(id) === String(draft.packageId))?.name || "";
+    return [draft.clientName, draft.email, draft.phone, draft.shootDate, name].join(" ").toLowerCase().includes(searchTerm.trim().toLowerCase());
+  });
   const filteredBookings = useMemo(() => filterBookings(bookings, {
     view: bookingView, today, search: searchTerm, payment: paymentFilter,
     from: dateFrom, to: dateTo,
@@ -642,9 +656,25 @@ function BookingsTab({
     }
   };
 
+  const loadDrafts = async () => {
+    setDraftLoading(true);
+    setDraftError("");
+    try {
+      const response = await adminFetch("/api/admin-manual-bookings?view=drafts", { cache: "no-store" });
+      const data = await readJsonResponse(response);
+      if (!response.ok) throw new Error(data.error || "Could not load drafts.");
+      setDrafts(data.drafts || []);
+    } catch (error) {
+      setDraftError(error.message);
+    } finally {
+      setDraftLoading(false);
+    }
+  };
+
   useEffect(() => {
     loadPackages();
     loadBookings();
+    loadDrafts();
   }, []);
 
   useEffect(() => {
@@ -739,6 +769,7 @@ function BookingsTab({
     );
 
     setEditingBooking(null);
+    setActiveDraft(null);
 
     setForm({
       ...EMPTY_FORM,
@@ -856,6 +887,7 @@ function BookingsTab({
   const addAdditionalItem = (
     type
   ) => {
+    if (form.additionalItems.length >= 10) { alert("A booking can have up to 10 additional items."); return; }
     setForm((current) => ({
       ...current,
       additionalItems: [
@@ -953,6 +985,7 @@ function BookingsTab({
       );
 
       setEditingBooking(null);
+      setActiveDraft(null);
 
       setForm({
         ...EMPTY_FORM,
@@ -968,9 +1001,13 @@ function BookingsTab({
 
   const closeManualBookingForm =
     () => {
+      if (isSaving) return;
+      if (activeDraft && Object.keys(EMPTY_FORM).some((key) => JSON.stringify(form[key]) !== JSON.stringify(activeDraft.form[key])) &&
+          !window.confirm("Close without saving changes? Your last saved draft will still be available.")) return;
       setShowForm(false);
 
       setEditingBooking(null);
+      setActiveDraft(null);
 
       setForm({
         ...EMPTY_FORM,
@@ -981,6 +1018,59 @@ function BookingsTab({
           getTodayInputValue(),
       });
     };
+
+  const openDraft = (draft) => {
+    setSelectedPaymentBooking(null);
+    setEditingBooking(null);
+    setActiveDraft(draft);
+    setForm({ ...EMPTY_FORM, ...draft.form,
+      packageId: activePackages.some(({ id }) => String(id) === String(draft.form.packageId)) ? draft.form.packageId : "",
+      additionalItems: draft.form.additionalItems || [] });
+    setShowForm(true);
+  };
+
+  const saveDraft = async () => {
+    if (editingBooking || isSaving) return;
+    try {
+      setIsSaving(true);
+      const response = await adminFetch("/api/admin-manual-bookings", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "save_draft", id: activeDraft?.id, form }),
+      });
+      const data = await readJsonResponse(response);
+      if (!response.ok) throw new Error(data.error || "Could not save draft.");
+      setShowForm(false);
+      setActiveDraft(null);
+      setForm({ ...EMPTY_FORM, packageId: activePackages[0]?.id || "", paymentDate: getTodayInputValue() });
+      setBookingView("DRAFTS");
+      setSearchTerm("");
+      setDraftNotice("Draft saved. Resume it whenever you're ready.");
+      await loadDrafts();
+    } catch (error) {
+      alert(error.message);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const discardDraft = async (draft) => {
+    if (discardingDraft || !window.confirm("Discard this draft? No existing bookings will be affected.")) return;
+    setDiscardingDraft(draft.id);
+    try {
+      const response = await adminFetch("/api/admin-manual-bookings", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "discard_draft", id: draft.id }),
+      });
+      const data = await readJsonResponse(response);
+      if (!response.ok) throw new Error(data.error || "Could not discard draft.");
+      setDraftNotice("Draft discarded.");
+      await loadDrafts();
+    } catch (error) {
+      alert(error.message);
+    } finally {
+      setDiscardingDraft(null);
+    }
+  };
 
   const openEditBooking = (
     booking
@@ -1018,6 +1108,7 @@ function BookingsTab({
       );
 
     setSelectedPaymentBooking(null);
+    setActiveDraft(null);
     setEditingBooking(booking);
 
     setForm({
@@ -1106,6 +1197,7 @@ function BookingsTab({
   const saveManualBooking =
     async (event) => {
       event.preventDefault();
+      if (isSaving) return;
 
       if (
         !form.clientName.trim() ||
@@ -1168,7 +1260,15 @@ function BookingsTab({
 
       try {
         setIsSaving(true);
-
+        if (activeDraft && shouldCheckSlots) {
+          const availability = await fetch(`/api/available-slots?date=${encodeURIComponent(form.shootDate)}`, { cache: "no-store" });
+          const slots = await readJsonResponse(availability);
+          if (!availability.ok) throw new Error(slots.error || "Could not recheck availability. Your draft is still saved.");
+          if ((slots.bookedTimes || []).some((time) => String(time).slice(0, 5) === form.shootTime)) {
+            setBookedTimes(slots.bookedTimes.map((time) => String(time).slice(0, 5)));
+            throw new Error("That time is now booked. Choose another time; your draft is still saved.");
+          }
+        }
         const response = await adminFetch(
           "/api/admin-manual-bookings",
           {
@@ -1183,6 +1283,7 @@ function BookingsTab({
               action: editingBooking
                 ? "update_booking"
                 : undefined,
+              draftId: !editingBooking ? activeDraft?.id : undefined,
               id:
                 editingBooking?.id ||
                 undefined,
@@ -1248,6 +1349,8 @@ function BookingsTab({
 
         setShowForm(false);
         setEditingBooking(null);
+        setActiveDraft(null);
+        if (activeDraft) await loadDrafts();
 
         setForm({
           ...EMPTY_FORM,
@@ -1826,12 +1929,12 @@ function BookingsTab({
 
       <div className="crm-bookings-shell">
         <nav className="crm-booking-views" aria-label="Booking status filters">
-          {BOOKING_VIEWS.map(({ id, label }) => (
+          {ADMIN_BOOKING_VIEWS.map(({ id, label }) => (
             <button type="button" key={id}
               aria-pressed={bookingView === id}
               className="crm-booking-view"
-              onClick={() => setBookingView(id)}>
-              {label} <span className="crm-booking-view-count">{isLoading ? "…" : viewCounts[id]}</span>
+              onClick={() => { setBookingView(id); setDraftNotice(""); if (id === "DRAFTS") loadDrafts(); }}>
+              {label} <span className="crm-booking-view-count">{id === "DRAFTS" ? (draftLoading ? "…" : draftError ? "–" : drafts.length) : isLoading ? "…" : viewCounts[id]}</span>
             </button>
           ))}
         </nav>
@@ -1852,11 +1955,11 @@ function BookingsTab({
                     event.target.value
                   )
                 }
-                placeholder="Search client, package, reference..."
+                placeholder={isDraftView ? "Search drafts..." : "Search client, package, reference..."}
               />
             </label>
 
-            <select
+            {!isDraftView && <select
               className="crm-bookings-filter"
               aria-label="Payment status"
               value={paymentFilter}
@@ -1881,7 +1984,7 @@ function BookingsTab({
               <option value="PAID">
                 Paid in Full
               </option>
-            </select>
+            </select>}
           </div>
 
           <button
@@ -1903,7 +2006,7 @@ function BookingsTab({
           </button>
         </div>
 
-        <div className="crm-booking-date-filters">
+        {!isDraftView && <div className="crm-booking-date-filters">
           <label>From <input type="date" aria-label="From date" value={dateFrom} max={dateTo || undefined}
             onChange={(event) => setDateFrom(event.target.value)} /></label>
           <label>To <input type="date" aria-label="To date" value={dateTo} min={dateFrom || undefined}
@@ -1911,22 +2014,44 @@ function BookingsTab({
           {hasFilters && <button type="button" onClick={() => {
             setSearchTerm(""); setPaymentFilter("ALL"); setDateFrom(""); setDateTo("");
           }}>Clear filters</button>}
-        </div>
+        </div>}
 
         <div className="crm-bookings-list-heading">
           <div>
-            <h2>{bookingView === "NEEDS_COMPLETION" ? "Shoots needing completion" : `${currentView.label} bookings`}</h2>
+            <h2>{isDraftView ? "Booking drafts" : bookingView === "NEEDS_COMPLETION" ? "Shoots needing completion" : `${currentView.label} bookings`}</h2>
             <p>{currentView.description}</p>
           </div>
 
           <span className="crm-bookings-results-count">
             Showing{" "}
-            {filteredBookings.length} of{" "}
-            {viewCounts[bookingView]}
+            {isDraftView ? filteredDrafts.length : filteredBookings.length} of{" "}
+            {isDraftView ? drafts.length : viewCounts[bookingView]}
           </span>
         </div>
 
-        {isLoading ? (
+        {isDraftView ? (
+          <div className="crm-drafts-list">
+            {draftNotice && <p className="crm-draft-notice" role="status"><CheckCircle2 size={16} />{draftNotice}</p>}
+            {draftError ? <div className="crm-bookings-empty"><h3>Couldn't load drafts</h3><p>{draftError}</p><button type="button" className="admin-btn admin-btn-secondary" onClick={loadDrafts}>Try again</button></div>
+              : draftLoading ? <div className="crm-bookings-empty"><h3>Loading drafts…</h3></div>
+              : filteredDrafts.length === 0 ? <div className="crm-bookings-empty"><h3>{searchTerm ? "No matching drafts" : "No saved drafts"}</h3><p>{searchTerm ? "Try another search." : "Use Save as draft when filling out a new booking to continue later."}</p></div>
+              : filteredDrafts.map((draft) => {
+                const draftPackage = packages.find(({ id }) => String(id) === String(draft.form.packageId));
+                return <article className="crm-draft-card" key={draft.id}>
+                  <div className="crm-draft-client">
+                    <span className="crm-draft-badge">Draft</span>
+                    <strong>{draft.form.clientName.trim() || "Unnamed booking"}</strong>
+                    <span>{draftPackage?.name || "No package selected"} · {draft.form.shootDate ? formatBookingDate(draft.form.shootDate) : "Date not selected"}{draft.form.shootTime ? ` · ${formatBookingTime(draft.form.shootTime)}` : ""}</span>
+                    <small>Updated {new Date(draft.updated_at).toLocaleString("en-PH", { timeZone: "Asia/Manila", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</small>
+                  </div>
+                  <div className="crm-draft-actions">
+                    <button type="button" className="admin-btn admin-btn-secondary" disabled={isLoadingPackages || Boolean(discardingDraft)} onClick={() => openDraft(draft)}><Pencil size={14} /> Resume</button>
+                    <button type="button" className="crm-draft-discard" aria-label="Discard draft" disabled={Boolean(discardingDraft)} onClick={() => discardDraft(draft)}><Trash2 size={16} /></button>
+                  </div>
+                </article>;
+              })}
+          </div>
+        ) : isLoading ? (
           <div className="crm-bookings-empty">
             <div className="crm-bookings-empty-icon">
               <CalendarDays size={21} />
@@ -2280,7 +2405,7 @@ function BookingsTab({
           }
         >
           <aside
-            className="admin-booking-drawer crm-booking-drawer-v2"
+            className="admin-booking-drawer crm-booking-drawer-v2 crm-manual-booking-drawer" role="dialog" aria-modal="true" aria-label="Manual booking"
             onClick={(event) =>
               event.stopPropagation()
             }
@@ -2298,6 +2423,7 @@ function BookingsTab({
                 <h2>
                   {editingBooking
                     ? "Edit Booking"
+                    : activeDraft ? "Resume Booking Draft"
                     : form.isHistoricalBooking
                       ? "Add Historical Booking"
                     : "Add Manual Booking"}
@@ -2321,7 +2447,8 @@ function BookingsTab({
                 ? "Changes update the booking and its linked Google Calendar event. No client emails or texts will be sent. Payments already received are preserved."
                 : form.isHistoricalBooking
                   ? "Add a past booking directly to the CRM and revenue reports. No staff or client notifications will be sent, and no Google Calendar event will be created."
-                : "Add the client, package, schedule and payment details."}
+                : activeDraft ? "Review the details before creating this booking. Drafts do not reserve a time slot."
+                : "Add the details below, or save as a draft to finish later."}
             </p>
 
             <form
@@ -2377,6 +2504,7 @@ function BookingsTab({
                   </label>
                 )}
 
+              <h3 className="crm-booking-section-title">Client details</h3>
               <div className="admin-form-grid">
                 <label>
                   Client Name
@@ -2415,7 +2543,7 @@ function BookingsTab({
                 />
               </label>
 
-              <div className="admin-form-grid">
+              <h3 className="crm-booking-section-title">Session details</h3>
                 <label>
                   Package
                   <select
@@ -2455,45 +2583,14 @@ function BookingsTab({
                   </select>
                 </label>
 
-                <label>
-                  Payment Status
-                  <select
-                    name="paymentStatus"
-                    value={
-                      displayedPaymentStatus
-                    }
-                    onChange={
-                      updateForm
-                    }
-                    disabled={
-                      Boolean(
-                        editingBooking
-                      )
-                    }
-                  >
-                    <option value="UNPAID">
-                      Pay in Studio
-                    </option>
-
-                    <option value="PARTIAL">
-                      Partial Payment
-                    </option>
-
-                    <option value="PAID">
-                      Paid in Full
-                    </option>
-                  </select>
-                </label>
-              </div>
-
               <section className="manual-booking-extras">
                 <div className="manual-booking-extras-header">
                   <div>
                     <strong>
-                      Additional services or shoots
+                      Additional services
                     </strong>
                     <span>
-                      Optional — package costs can be adjusted for 2-for-1 offers or discounts.
+                      Optional extras or additional shoots.
                     </span>
                   </div>
 
@@ -2524,12 +2621,7 @@ function BookingsTab({
                   </div>
                 </div>
 
-                {form.additionalItems.length ===
-                0 ? (
-                  <p className="manual-booking-extras-empty">
-                    No additional items.
-                  </p>
-                ) : (
+                {form.additionalItems.length > 0 && (
                   <div className="manual-booking-extras-list">
                     {form.additionalItems.map(
                       (item) => (
@@ -2755,7 +2847,37 @@ function BookingsTab({
                 </label>
               </div>
 
+              <h3 className="crm-booking-section-title">Payment details</h3>
               <div className="admin-form-grid">
+                <label>
+                  Payment Status
+                  <select
+                    name="paymentStatus"
+                    value={
+                      displayedPaymentStatus
+                    }
+                    onChange={
+                      updateForm
+                    }
+                    disabled={
+                      Boolean(
+                        editingBooking
+                      )
+                    }
+                  >
+                    <option value="UNPAID">
+                      Pay in Studio
+                    </option>
+
+                    <option value="PARTIAL">
+                      Partial Payment
+                    </option>
+
+                    <option value="PAID">
+                      Paid in Full
+                    </option>
+                  </select>
+                </label>
                 <label>
                   Amount Paid
                   <input
@@ -2788,15 +2910,7 @@ function BookingsTab({
                   />
                 </label>
 
-                <label>
-                  Remaining Balance
-                  <input
-                    value={money(
-                      remainingBalance
-                    )}
-                    readOnly
-                  />
-                </label>
+
               </div>
 
               {!editingBooking &&
@@ -2897,14 +3011,18 @@ function BookingsTab({
                 </div>
               </div>
 
-              <div className="package-form-actions">
+              <div className="crm-booking-form-footer">
+                {!editingBooking && <p className="crm-booking-draft-hint">Drafts won't reserve a time slot or send notifications.</p>}
+                <div className="crm-booking-form-buttons">
+                {!editingBooking && <button type="button" className="admin-btn admin-btn-secondary crm-save-draft" onClick={saveDraft} disabled={isSaving}>Save as draft</button>}
                 <button
                   type="submit"
                   className="admin-btn admin-btn-primary"
                   disabled={
                     isSaving ||
                     !selectedPackage ||
-                    hasInvalidAdditionalItems
+                    hasInvalidAdditionalItems ||
+                    (shouldCheckSlots && (isCheckingSlots || Boolean(slotError)))
                   }
                 >
                   {isSaving
@@ -2913,7 +3031,7 @@ function BookingsTab({
                       ? "Save Changes"
                       : form.isHistoricalBooking
                         ? "Save Historical Booking"
-                      : "Save Manual Booking"}
+                      : "Create booking"}
                 </button>
 
                 <button
@@ -2926,6 +3044,7 @@ function BookingsTab({
                 >
                   Cancel
                 </button>
+                </div>
               </div>
             </form>
           </aside>
