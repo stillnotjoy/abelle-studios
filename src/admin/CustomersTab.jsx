@@ -10,7 +10,6 @@ import {
   UserRoundCheck,
   Users,
   WalletCards,
-  X,
 } from "lucide-react";
 
 import {
@@ -447,7 +446,7 @@ if (bookingDates.length > 0) {
   if (selectedCustomer) {
     return (
       <section className="crm-customers-page">
-        <div className="crm-customer-profile-view is-compact">
+        <div className="crm-customer-profile-view">
           <div className="crm-customer-profile-topbar">
             <button
               type="button"
@@ -455,29 +454,20 @@ if (bookingDates.length > 0) {
               onClick={closeCustomer}
             >
               <ArrowLeft size={17} />
-              Back to Customers
-            </button>
-
-            <button
-              type="button"
-              className="crm-customer-close-button"
-              onClick={closeCustomer}
-              aria-label="Close customer profile"
-            >
-              <X size={18} />
+              Back to clients
             </button>
           </div>
 
           <div className="crm-customer-crm-layout">
-            <aside className="crm-customer-profile-sidebar">
-              <div className="crm-customer-avatar-large">
-                {selectedCustomer.name.slice(0, 1).toUpperCase()}
-              </div>
-
-              <div className="crm-customer-profile-title">
-                <p>Customer Profile</p>
-                <h2>{selectedCustomer.name}</h2>
-                <span>{selectedCustomer.latestPackage || "No latest package"}</span>
+            <section className="crm-customer-profile-sidebar" aria-label="Client profile">
+              <div className="crm-customer-profile-identity">
+                <div className="crm-customer-avatar-large" aria-hidden="true">
+                  {selectedCustomer.name.slice(0, 1).toUpperCase()}
+                </div>
+                <div className="crm-customer-profile-title">
+                  <h2>{selectedCustomer.name}</h2>
+                  <span>{selectedCustomer.latestPackage || "No latest package"}</span>
+                </div>
               </div>
 
               {!isEditingCustomer ? (
@@ -500,7 +490,7 @@ if (bookingDates.length > 0) {
                     onClick={startEditingCustomer}
                   >
                     <Pencil size={15} />
-                    Edit Customer
+                    Edit client
                   </button>
                 </>
               ) : (
@@ -584,7 +574,7 @@ if (bookingDates.length > 0) {
                 </form>
               )}
 
-              <div className="crm-customer-profile-stats stacked">
+              <div className="crm-customer-profile-stats">
                 <div>
                   <span>Bookings</span>
                   <strong>{selectedCustomer.bookingCount}</strong>
@@ -595,17 +585,16 @@ if (bookingDates.length > 0) {
                   <strong>{money(selectedCustomer.totalSpent)}</strong>
                 </div>
 
-                <div>
+                <div className={Number(selectedCustomer.outstandingBalance) > 0 ? "is-outstanding" : ""}>
                   <span>Outstanding</span>
                   <strong>{money(selectedCustomer.outstandingBalance)}</strong>
                 </div>
               </div>
-            </aside>
+            </section>
 
-            <main className="crm-customer-conversation-column">
+            <section className="crm-customer-conversation-column" aria-label="Client conversations">
               <div className="crm-customer-section-header">
                 <div>
-                  <p>Client Communication</p>
                   <h2>Conversations</h2>
                 </div>
 
@@ -629,7 +618,7 @@ if (bookingDates.length > 0) {
                   onSubmit={sendSms}
                 >
                   <div className="crm-customer-sms-composer-copy">
-                    <strong>Send Text</strong>
+                    <strong>Send text</strong>
                     <span>To {selectedCustomer.phone}</span>
                   </div>
 
@@ -640,7 +629,8 @@ if (bookingDates.length > 0) {
                       setSmsSendError("");
                       setSmsSendSuccess("");
                     }}
-                    placeholder="Type your SMS message..."
+                    aria-label="SMS message"
+                    placeholder="Write a text message…"
                     maxLength="480"
                     rows="3"
                     disabled={isSendingSms}
@@ -654,7 +644,7 @@ if (bookingDates.length > 0) {
                       disabled={isSendingSms || !smsDraft.trim()}
                     >
                       <Send size={16} />
-                      {isSendingSms ? "Sending..." : "Send Text"}
+                      {isSendingSms ? "Sending..." : "Send text"}
                     </button>
                   </div>
 
@@ -739,13 +729,39 @@ if (bookingDates.length > 0) {
                   ))}
                 </div>
               )}
-            </main>
+            </section>
 
-            <aside className="crm-customer-side-column">
+            <aside className="crm-customer-side-column" aria-label="Client booking and activity history">
+              <section className="crm-customer-history nested">
+                <div className="crm-customer-section-header small">
+                  <div>
+                    <h2>Bookings</h2>
+                  </div>
+                </div>
+
+                {selectedCustomer.bookings.map((booking) => (
+                  <article key={booking.id}>
+                    <div>
+                      <strong>{booking.packageTitle}</strong>
+                      <span>{booking.bookingReference}</span>
+                    </div>
+
+                    <div>
+                      <b>{formatDate(booking.shootDate)}</b>
+                      <span className={`crm-customer-payment-badge ${String(booking.paymentStatus || "").toLowerCase() === "paid" ? "is-paid" : ""}`}>{cleanLabel(booking.paymentStatus)}</span>
+                    </div>
+
+                    <footer>
+                      <span>Paid {money(booking.amountPaid)}</span>
+                      <span>{cleanLabel(booking.bookingSource)}</span>
+                    </footer>
+                  </article>
+                ))}
+              </section>
+
               <section className="crm-customer-history crm-customer-activity-history nested">
                 <div className="crm-customer-section-header small">
                   <div>
-                    <p>Internal Timeline</p>
                     <h2>Activity</h2>
                   </div>
                 </div>
@@ -785,34 +801,6 @@ if (bookingDates.length > 0) {
                   </article>
                 ))}
               </section>
-
-              <section className="crm-customer-history nested">
-                <div className="crm-customer-section-header small">
-                  <div>
-                    <p>Client Bookings</p>
-                    <h2>Bookings</h2>
-                  </div>
-                </div>
-
-                {selectedCustomer.bookings.map((booking) => (
-                  <article key={booking.id}>
-                    <div>
-                      <strong>{booking.packageTitle}</strong>
-                      <span>{booking.bookingReference}</span>
-                    </div>
-
-                    <div>
-                      <b>{formatDate(booking.shootDate)}</b>
-                      <span>{cleanLabel(booking.paymentStatus)}</span>
-                    </div>
-
-                    <footer>
-                      <span>Paid {money(booking.amountPaid)}</span>
-                      <span>{cleanLabel(booking.bookingSource)}</span>
-                    </footer>
-                  </article>
-                ))}
-              </section>
             </aside>
           </div>
         </div>
@@ -835,7 +823,7 @@ if (bookingDates.length > 0) {
           label="Repeat Customers"
           value={summary.repeatCustomers || 0}
           detail="Customers with two or more bookings"
-          tone="is-gold"
+          tone="is-green"
         />
 
         <CustomerSummaryCard
@@ -851,7 +839,7 @@ if (bookingDates.length > 0) {
           label="Customer Value"
           value={money(summary.totalCustomerValue)}
           detail="Payments recorded across all customers"
-          tone="is-amber"
+          tone="is-neutral"
         />
       </div>
 
@@ -893,7 +881,7 @@ if (bookingDates.length > 0) {
 
         <div className="crm-customers-heading">
           <div>
-            <h2>Customer Directory</h2>
+            <h2>Client directory</h2>
             <p>One profile per matching phone number or email address.</p>
           </div>
 
