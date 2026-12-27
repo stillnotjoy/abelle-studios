@@ -29,7 +29,7 @@ function harness({failEmail=false,failSms=false,failSaved=false,sharedSecret=fal
     const normalizeActivity=v=>v;
     const sortByDateDescending=v=>v;
     ${body}; return handleConversationFetch;
-  `)(mockFetch,()=>({from:()=>query}),{env:{ABELLE_LOG_SECRET:sharedSecret?"test-bridge":"test-independent"}});
+  `)(mockFetch,()=>({from:()=>query}),{env:{ABELLE_HISTORY_SECRET:sharedSecret?"test-bridge":"test-independent"}});
   return {calls,run:async()=>{
     let status,payload;
     await fn({query:{phone:"09170000000",email:"test@example.com",start_date:"2099-01-02",end_date:"2099-01-24"}},{status(v){status=v;return this},json(v){payload=v;}});

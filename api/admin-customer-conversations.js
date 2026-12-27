@@ -191,7 +191,7 @@ async function handleConversationFetch(request, response) {
     timeZone: "Asia/Manila", year: "numeric", month: "2-digit", day: "2-digit",
   }).format(value);
   const today = manilaDate(new Date());
-  const defaultStart = manilaDate(new Date(Date.now() - 120 * 86400000));
+  const defaultStart = manilaDate(new Date(Date.now() - 14 * 86400000));
   const requestedStart = String(request.query.start_date || "").trim();
   const startDateText = /^\d{4}-\d{2}-\d{2}$/.test(requestedStart) &&
     Number.isFinite(Date.parse(requestedStart)) && requestedStart < defaultStart
@@ -241,7 +241,7 @@ async function handleConversationFetch(request, response) {
 
   const fetchEmailHistory = async () => {
     if (!email) return;
-    const historySecret = process.env.ABELLE_LOG_SECRET;
+    const historySecret = process.env.ABELLE_HISTORY_SECRET;
     // The mailbox route requires a separate CRM credential as well as the booking bridge credential.
     if (!GOOGLE_APPS_SCRIPT_URL || !GOOGLE_APPS_SCRIPT_SECRET || !historySecret ||
         historySecret === GOOGLE_APPS_SCRIPT_SECRET) {
