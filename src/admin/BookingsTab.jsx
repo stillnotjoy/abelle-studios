@@ -1,8 +1,12 @@
 import {
   useEffect,
+  useId,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 
 import {
   CalendarDays,
@@ -10,6 +14,7 @@ import {
   Clock3,
   CreditCard,
   ExternalLink,
+  Ellipsis,
   FolderPlus,
   Pencil,
   Plus,
@@ -263,6 +268,116 @@ async function readJsonResponse(
       "The server returned an invalid response."
     );
   }
+}
+
+// A viewport-positioned action disclosure stays above the table without
+// changing any booking row's height, including the last row on the page.
+function BookingActionMenu({ clientName, children }) {
+  const [open, setOpen] = useState(false);
+  const [position, setPosition] = useState(null);
+  const triggerRef = useRef(null);
+  const menuRef = useRef(null);
+  const menuId = useId();
+
+  const close = (restoreFocus = false) => {
+    setOpen(false);
+    setPosition(null);
+    if (restoreFocus) triggerRef.current?.focus();
+  };
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const trigger = triggerRef.current;
+    const menu = menuRef.current;
+    if (!trigger || !menu) return;
+
+    const placeMenu = () => {
+      const anchor = trigger.getBoundingClientRect();
+      const edge = 10;
+      const gap = 7;
+      const width = Math.min(232, window.innerWidth - edge * 2);
+      const below = window.innerHeight - anchor.bottom - edge - gap;
+      const above = anchor.top - edge - gap;
+      const desiredHeight = Math.min(menu.scrollHeight + 2, 360);
+      const opensAbove = below < desiredHeight && above > below;
+      const room = Math.max(0, opensAbove ? above : below);
+      const maxHeight = Math.min(360, room);
+      const height = Math.min(desiredHeight, maxHeight);
+      setPosition({
+        left: Math.max(edge, Math.min(anchor.right - width, window.innerWidth - width - edge)),
+        top: opensAbove ? Math.max(edge, anchor.top - gap - height) : Math.min(anchor.bottom + gap, window.innerHeight - edge),
+        width,
+        maxHeight,
+      });
+    };
+
+    placeMenu();
+    // Focus the first available action for keyboard users after positioning.
+    const frame = window.requestAnimationFrame(() => menu.querySelector("button:not(:disabled)")?.focus({ preventScroll: true }));
+
+    const outsidePointer = (event) => {
+      if (!trigger.contains(event.target) && !menu.contains(event.target)) close();
+    };
+    const outsideFocus = (event) => {
+      if (!trigger.contains(event.target) && !menu.contains(event.target)) close();
+    };
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        close(true);
+      }
+    };
+    // Reposition on viewport resize, and close when the surrounding page scrolls.
+    const onScroll = (event) => {
+      if (!(event.target instanceof Node) || !menu.contains(event.target)) close();
+    };
+    document.addEventListener("pointerdown", outsidePointer, true);
+    document.addEventListener("focusin", outsideFocus);
+    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("resize", placeMenu);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      document.removeEventListener("pointerdown", outsidePointer, true);
+      document.removeEventListener("focusin", outsideFocus);
+      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", placeMenu);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [open]);
+
+  return (
+    <>
+      <button
+        type="button"
+        ref={triggerRef}
+        className="crm-booking-action crm-booking-icon-button"
+        aria-label={`More actions for ${clientName}`}
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        title="More booking actions"
+        onClick={() => open ? close() : setOpen(true)}
+      >
+        <Ellipsis size={17} aria-hidden="true" />
+      </button>
+      {open && createPortal(
+        <div
+          id={menuId}
+          ref={menuRef}
+          role="group"
+          aria-label="Booking actions"
+          className="crm-booking-popover"
+          style={position || { visibility: "hidden", left: 0, top: 0, width: 232 }}
+          onClick={(event) => {
+            if (event.target.closest("button:not(:disabled)")) close(true);
+          }}
+        >
+          {children}
+        </div>,
+        document.body
+      )}
+    </>
+  );
 }
 
 function BookingsTab({
@@ -2243,151 +2358,100 @@ function BookingsTab({
                     <div className="crm-booking-cell">
                       <span className="crm-booking-cell-label">Calendar</span>
                       <span title="Stored Calendar status; open Calendar to verify the live event." className={`crm-studio-sync ${["CREATED", "SYNCED"].includes(booking.calendar_status) && booking.calendar_event_id ? "is-synced" : ""}`}>
+                        {["CREATED", "SYNCED"].includes(booking.calendar_status) && booking.calendar_event_id && <CheckCircle2 size={12} aria-hidden="true" />}
                         {booking.calendar_status === "NOT_REQUIRED" ? "Not required" :
-                          booking.calendar_status === "SYNCED" && booking.calendar_event_id ? "Synced" :
-                          booking.calendar_status === "CREATED" && booking.calendar_event_id ? "Created" :
+                          ["CREATED", "SYNCED"].includes(booking.calendar_status) && booking.calendar_event_id ? "Synced" :
                           ["CREATED", "SYNCED"].includes(booking.calendar_status) ? "Link missing" :
                           booking.calendar_status ? String(booking.calendar_status).replaceAll("_", " ").toLowerCase() :
                           booking.calendar_event_id ? "Linked" : "Not linked"}
                       </span>
                     </div>
-                    <div className="crm-booking-cell">
-                      <span className="crm-booking-cell-label">
-                        Actions
-                      </span>
-
+                    <div className="crm-booking-cell crm-booking-cell-actions">
+                      <span className="crm-booking-cell-label">Actions</span>
                       <div className="crm-booking-actions">
-                        {isConfirmablePublicBooking(
-                          booking
-                        ) && (
+                        <button
+                          type="button"
+                          className="crm-booking-action crm-booking-icon-button"
+                          onClick={() => openEditBooking(booking)}
+                          aria-label="Edit booking"
+                          title="Edit booking"
+                        >
+                          <Pencil size={15} aria-hidden="true" />
+                        </button>
+
+                        {isConfirmablePublicBooking(booking) && (
                           <button
                             type="button"
                             className="crm-booking-action is-confirm"
-                            onClick={() =>
-                              confirmBooking(
-                                booking
-                              )
-                            }
-                            disabled={
-                              confirmingBookingId ===
-                              booking.id
-                            }
+                            onClick={() => confirmBooking(booking)}
+                            disabled={confirmingBookingId === booking.id}
+                            aria-label="Confirm booking"
+                            title="Confirm booking"
                           >
-                            <CheckCircle2
-                              size={14}
-                            />
-                            {confirmingBookingId ===
-                            booking.id
-                              ? "Confirming..."
-                              : "Confirm Booking"}
+                            <CheckCircle2 size={14} aria-hidden="true" />
+                            {confirmingBookingId === booking.id ? "Confirming…" : "Confirm"}
                           </button>
                         )}
 
-    <button
-      type="button"
-      className="crm-booking-action is-payment"
-      onClick={() =>
-        openEditBooking(booking)
-      }
-    >
-      <Pencil size={14} />
-      Edit
-    </button>
+                        {canComplete && (
+                          <button
+                            type="button"
+                            className="crm-booking-action crm-complete-shoot"
+                            onClick={() => markShootComplete(booking)}
+                            disabled={markingShootCompleteId === booking.id}
+                            aria-label="Complete shoot"
+                            title="Complete shoot"
+                          >
+                            <CheckCircle2 size={14} aria-hidden="true" />
+                            {markingShootCompleteId === booking.id ? "Updating…" : "Complete"}
+                          </button>
+                        )}
 
-    {canComplete && (
-      <button type="button" className="crm-booking-action crm-complete-shoot"
-        onClick={() => markShootComplete(booking)}
-        disabled={markingShootCompleteId === booking.id}>
-        <CheckCircle2 size={14} />
-        {markingShootCompleteId === booking.id ? "Updating..." : "Complete shoot"}
-      </button>
-    )}
-
-    <details className="crm-booking-more">
-      <summary aria-label={`More actions for ${booking.client_name}`} title="More booking actions">⋯</summary>
-      <div className="crm-booking-more-menu">
-  {completed && (
-    <span className="crm-booking-paid-label">
-      <CheckCircle2 size={14} />
-      {postProductionLabel}
-    </span>
-  )}
-
-  {!isFullyPaid ? (
-    <button
-      type="button"
-      className="crm-booking-action is-payment"
-      onClick={() =>
-        openRecordPayment(booking)
-      }
-    >
-      <CreditCard size={14} />
-      Record Payment
-    </button>
-  ) : (
-    <span className="crm-booking-paid-label">
-      <CheckCircle2 size={14} />
-      Paid
-    </span>
-  )}
-
-  {booking.client_drive_folder_url ? (
-    <button
-      type="button"
-      className="crm-booking-action is-payment"
-      onClick={() =>
-        window.open(
-          booking.client_drive_folder_url,
-          "_blank",
-          "noopener,noreferrer"
-        )
-      }
-      title={
-        booking.client_drive_folder_name ||
-        "Open client folder"
-      }
-    >
-      <ExternalLink size={14} />
-      Open Folder
-    </button>
-  ) : (
-    <button
-      type="button"
-      className="crm-booking-action is-payment"
-      onClick={() =>
-        createClientDriveFolder(booking)
-      }
-      disabled={
-        creatingDriveFolderId ===
-        booking.id
-      }
-    >
-      <FolderPlus size={14} />
-
-      {creatingDriveFolderId ===
-      booking.id
-        ? "Creating..."
-        : "Create Client Folder"}
-    </button>
-  )}
-
-  <button
-    type="button"
-    className="crm-booking-action is-delete"
-    onClick={() =>
-      deleteManualBooking(booking)
-    }
-    disabled={
-      deletingBookingId === booking.id
-    }
-    title="Delete booking"
-    aria-label="Delete booking"
-  >
-    <Trash2 size={15} /> Delete booking
-  </button>
-      </div>
-    </details>
-</div>
+                        <BookingActionMenu clientName={booking.client_name}>
+                          {(completed || isFullyPaid) && (
+                            <div className="crm-booking-popover-status">
+                              {completed && <span><CheckCircle2 size={13} />{postProductionLabel}</span>}
+                              {isFullyPaid && <span><CheckCircle2 size={13} />Paid</span>}
+                            </div>
+                          )}
+                          {!isFullyPaid && (
+                            <button type="button" className="crm-booking-action is-payment" onClick={() => openRecordPayment(booking)}>
+                              <CreditCard size={15} /> Record payment
+                            </button>
+                          )}
+                          {booking.client_drive_folder_url ? (
+                            <button
+                              type="button"
+                              className="crm-booking-action is-payment"
+                              onClick={() => window.open(booking.client_drive_folder_url, "_blank", "noopener,noreferrer")}
+                              title={booking.client_drive_folder_name || "Open client folder"}
+                            >
+                              <ExternalLink size={15} /> Open client folder
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="crm-booking-action is-payment"
+                              onClick={() => createClientDriveFolder(booking)}
+                              disabled={creatingDriveFolderId === booking.id}
+                            >
+                              <FolderPlus size={15} />
+                              {creatingDriveFolderId === booking.id ? "Creating…" : "Create client folder"}
+                            </button>
+                          )}
+                          <div className="crm-booking-popover-divider" />
+                          <button
+                            type="button"
+                            className="crm-booking-action is-delete"
+                            onClick={() => deleteManualBooking(booking)}
+                            disabled={deletingBookingId === booking.id}
+                            title="Delete booking"
+                            aria-label="Delete booking"
+                          >
+                            <Trash2 size={15} /> Delete booking
+                          </button>
+                        </BookingActionMenu>
+                      </div>
                     </div>
                   </article>
                 );
