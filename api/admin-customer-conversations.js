@@ -134,6 +134,7 @@ function normalizeSupabaseConversation(row, index) {
     status: row.status || "sent",
     type,
     provider: row.provider || "supabase",
+    providerId: row.provider_uid || "",
     bookingReference: row.booking_reference || "",
   };
 }
@@ -177,23 +178,30 @@ async function handleConversationFetch(request, response) {
   }
 
   let smsMessages = [];
-  let supabaseMessages;
-  let activities;
+  let emailMessages = [];
+  let supabaseMessages = [];
+  let activities = [];
 
   let smsWarning = "";
+  let emailWarning = "";
+  let savedWarning = "";
 
+  // The SMS history must include booking/request dates, even for future shoots.
+  const manilaDate = value => new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Manila", year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(value);
+  const today = manilaDate(new Date());
+  const defaultStart = manilaDate(new Date(Date.now() - 120 * 86400000));
+  const requestedStart = String(request.query.start_date || "").trim();
+  const startDateText = /^\d{4}-\d{2}-\d{2}$/.test(requestedStart) &&
+    Number.isFinite(Date.parse(requestedStart)) && requestedStart < defaultStart
+    ? requestedStart : defaultStart;
+  const endDateText = today;
+
+  const fetchSmsHistory = async () => {
   try {
     if (phone && GOOGLE_APPS_SCRIPT_URL && GOOGLE_APPS_SCRIPT_SECRET) {
       const appsScriptUrl = new URL(GOOGLE_APPS_SCRIPT_URL);
-      const endDate = new Date();
-      const startDate = new Date();
-      startDate.setMonth(startDate.getMonth() - 4);
-
-      const startDateText = String(request.query.start_date || "").trim() ||
-        startDate.toISOString().slice(0, 10);
-      const endDateText = String(request.query.end_date || "").trim() ||
-        endDate.toISOString().slice(0, 10);
-
       appsScriptUrl.searchParams.set("action", "philsms_history");
       appsScriptUrl.searchParams.set("secret", GOOGLE_APPS_SCRIPT_SECRET);
       appsScriptUrl.searchParams.set("phone", phone);
@@ -216,6 +224,7 @@ async function handleConversationFetch(request, response) {
         smsWarning = String(payload.warning || "");
         smsMessages = getMessagesFromPayload(payload).map((message, index) => ({
           ...normalizeMessage(message, index),
+          providerId: String(message.id || message.uid || message.messageId || ""),
           type: "sms",
           provider: "philsms",
         }));
@@ -228,6 +237,51 @@ async function handleConversationFetch(request, response) {
       ? "SMS history timed out. Saved conversations are shown below."
       : "SMS history is temporarily unavailable. Saved conversations are shown below.";
   }
+  };
+
+  const fetchEmailHistory = async () => {
+    if (!email) return;
+    const historySecret = process.env.ABELLE_LOG_SECRET;
+    // The mailbox route requires a separate CRM credential as well as the booking bridge credential.
+    if (!GOOGLE_APPS_SCRIPT_URL || !GOOGLE_APPS_SCRIPT_SECRET || !historySecret ||
+        historySecret === GOOGLE_APPS_SCRIPT_SECRET) {
+      emailWarning = "Live email history is not configured. Saved emails are shown below.";
+      return;
+    }
+    try {
+      const result = await fetch(GOOGLE_APPS_SCRIPT_URL, {
+        method: "POST",
+        headers: {...APPS_SCRIPT_REQUEST_HEADERS, "Content-Type": "application/json"},
+        signal: AbortSignal.timeout(20000),
+        body: JSON.stringify({
+          action: "supabase_booking", operation: "customer_email_history",
+          secret: GOOGLE_APPS_SCRIPT_SECRET, historySecret, email,
+        }),
+      });
+      const payload = await result.json();
+      if (!result.ok || !payload?.ok) {
+        emailWarning = "Live email history is temporarily unavailable. Saved emails are shown below.";
+        return;
+      }
+      emailWarning = String(payload.warning || "");
+      emailMessages = (Array.isArray(payload.messages) ? payload.messages : []).map((m, index) => ({
+        id: "gmail-" + String(m.id || index),
+        providerId: String(m.id || ""),
+        text: String(m.text || ""),
+        subject: String(m.subject || ""),
+        date: String(m.date || ""),
+        direction: m.direction === "inbound" ? "inbound" : "outbound",
+        status: m.direction === "inbound" ? "received" : "sent",
+        type: "email",
+        provider: "gmail",
+      }));
+    } catch (error) {
+      emailWarning = error.name === "AbortError" || error.name === "TimeoutError"
+        ? "Live email history timed out. Saved emails are shown below."
+        : "Live email history is temporarily unavailable. Saved emails are shown below.";
+    }
+  };
+  const providerWork = Promise.all([fetchSmsHistory(), fetchEmailHistory()]);
 
   try {
     const supabase = getSupabaseClient();
@@ -285,21 +339,37 @@ async function handleConversationFetch(request, response) {
   } catch (error) {
     console.error("Supabase customer conversation fetch failed:", error);
 
-    return response.status(500).json({
-      error: "Could not load saved customer conversation logs.",
-      details: error.message,
-    });
+    savedWarning = "Some saved CRM history could not be loaded. Available live messages are shown below.";
   }
 
+  await providerWork;
+
+  // One-to-one matching keeps true repeat sends while avoiding duplicate live/saved copies.
+  const live = [...emailMessages, ...smsMessages];
+  const matched = new Set();
+  const normalizeText = value => String(value || "").replace(/\s+/g, " ").trim();
   const messages = sortByDateDescending([
-    ...smsMessages,
-    ...supabaseMessages,
+    ...live.map((message) => {
+      const matchIndex = supabaseMessages.findIndex((saved, index) => {
+        if (matched.has(index) || saved.type !== message.type || saved.direction !== message.direction) return false;
+        if (message.providerId && saved.providerId && message.providerId === saved.providerId) return true;
+        const timeDifference = Math.abs(Date.parse(saved.date) - Date.parse(message.date));
+        if (!Number.isFinite(timeDifference) || timeDifference > 5 * 60 * 1000) return false;
+        if (message.type === "email") return Boolean(message.subject) &&
+          normalizeText(saved.subject) === normalizeText(message.subject);
+        return Boolean(message.text) && normalizeText(saved.text) === normalizeText(message.text);
+      });
+      if (matchIndex === -1) return message;
+      matched.add(matchIndex);
+      return {...supabaseMessages[matchIndex], ...message, bookingReference: supabaseMessages[matchIndex].bookingReference};
+    }),
+    ...supabaseMessages.filter((_, index) => !matched.has(index)),
   ]);
 
   return response.status(200).json({
     ok: true,
     messages,
-    warning: smsWarning,
+    warning: [smsWarning, emailWarning, savedWarning].filter(Boolean).join(" "),
     activities: sortByDateDescending(activities),
   });
 }
@@ -462,7 +532,7 @@ async function handleCustomerEventLog(request, response) {
         customer_name: payload.customerName || null,
         customer_phone: payload.customerPhone || null,
         normalized_phone: normalizedPhone || null,
-        customer_email: payload.customerEmail || null,
+        customer_email: String(payload.customerEmail || "").trim().toLowerCase() || null,
 
         type: payload.type || "email",
         direction: payload.direction || "outbound",
@@ -499,7 +569,7 @@ async function handleCustomerEventLog(request, response) {
         customer_name: payload.customerName || null,
         customer_phone: payload.customerPhone || null,
         normalized_phone: normalizedPhone || null,
-        customer_email: payload.customerEmail || null,
+        customer_email: String(payload.customerEmail || "").trim().toLowerCase() || null,
 
         booking_reference: payload.bookingReference || null,
 
