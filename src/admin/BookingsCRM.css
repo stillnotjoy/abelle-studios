@@ -936,7 +936,7 @@
   border-bottom: 1px solid #e5e7e8;
 }
 .crm-manual-booking-drawer .admin-drawer-header .admin-eyebrow {
-  color: #626a70; margin: 0 0 8px; text-align: left;
+  color: #626a70 !important; margin: 0 0 8px; text-align: left;
 }
 .crm-manual-booking-drawer .admin-drawer-header h2 {
   font-size: clamp(26px, 4vw, 37px);
