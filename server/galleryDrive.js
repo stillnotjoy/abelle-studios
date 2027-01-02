@@ -1,26 +1,20 @@
-import { createSign } from "node:crypto";
+import { getVercelOidcToken } from "@vercel/oidc";
+import { exchangeGalleryToken, validGalleryAudience } from "./galleryWorkloadIdentity.js";
 import { assertDirectChild, validDriveId } from "./gallerySecurity.js";
 
 const fields = "id,name,mimeType,parents,trashed,size,thumbnailLink";
 let cached;
 function settings() {
   const email = process.env.GALLERY_DRIVE_SERVICE_ACCOUNT_EMAIL;
-  const key = process.env.GALLERY_DRIVE_PRIVATE_KEY?.replace(/\\n/g, "\n");
+  const audience = process.env.GALLERY_WIF_AUDIENCE;
   const root = process.env.GALLERY_DRIVE_ROOT_FOLDER_ID;
-  if (!email || !key || !validDriveId(root)) throw new Error("Gallery Drive connection is not configured.");
-  return { email, key, root };
+  if (!email || !validGalleryAudience(audience) || !validDriveId(root)) throw new Error("Gallery Drive workload identity is not configured.");
+  return { email, audience, root };
 }
 async function accessToken() {
-  const { email, key } = settings();
+  const { email, audience } = settings();
   if (cached?.expires > Date.now() + 60000) return cached.token;
-  const now = Math.floor(Date.now() / 1000);
-  const enc = v => Buffer.from(JSON.stringify(v)).toString("base64url");
-  const payload = `${enc({ alg: "RS256", typ: "JWT" })}.${enc({ iss: email, scope: "https://www.googleapis.com/auth/drive.readonly", aud: "https://oauth2.googleapis.com/token", iat: now, exp: now + 3600 })}`;
-  const jwt = `${payload}.${createSign("RSA-SHA256").update(payload).end().sign(key, "base64url")}`;
-  const res = await fetch("https://oauth2.googleapis.com/token", { method: "POST", body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: jwt }) });
-  if (!res.ok) throw new Error("Google Drive authentication failed.");
-  const data = await res.json();
-  cached = { token: data.access_token, expires: Date.now() + Number(data.expires_in) * 1000 };
+  cached = await exchangeGalleryToken({ email, audience, getOidcToken: getVercelOidcToken });
   return cached.token;
 }
 async function drive(path, params = {}) {
@@ -59,3 +53,4 @@ export async function photoResponse(folderId, fileId, preview) {
   if (!response.ok || !String(response.headers.get("content-type")).startsWith("image/")) return null;
   return { file, response };
 }
+
