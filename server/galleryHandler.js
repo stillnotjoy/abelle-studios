@@ -2,10 +2,10 @@ import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { requireAdmin } from "./adminAuth.js";
-import { listPhotos, photoResponse, verifyFolder } from "./galleryDrive.js";
+import { checkedPhoto, listPhotos, photoResponse, verifyFolder } from "./galleryDrive.js";
 import { newSlug, newCode, digestCode, validSlug, validDriveId, isOpen, safeEqual, issueSession, verifySession, cookieName, readCookie, sessionCookie, publicPhoto } from "./gallerySecurity.js";
 
-const adminFields = "slug,title,shoot_date,drive_folder_id,published,expires_at,created_at";
+const adminFields = "slug,title,shoot_date,drive_folder_id,cover_file_id,published,expires_at,created_at";
 const internalFields = adminFields + ",access_hash,session_version";
 const json = (res, status, data) => res.status(status).json(data);
 const safeText = v => typeof v === "string" ? v.trim() : "";
@@ -60,7 +60,26 @@ async function adminAction(req, res, action, slug) {
   const g = await bySlug(slug);
   if (!g) return json(res, 404, { error: "Gallery not found." });
   let patch, code;
-  if (action === "admin-publish") {
+  if (action === "admin-photos") {
+    const page = safeText(body.page);
+    if (page.length > 2000) return json(res, 400, { error: "Invalid page." });
+    const photos = await listPhotos(g.drive_folder_id, page || undefined);
+    return json(res, 200, { photos: photos.files.map(publicPhoto), nextPage: photos.nextPageToken });
+  }
+  if (action === "admin-thumbnail") {
+    const result = await photoResponse(g.drive_folder_id, body.file, true, true);
+    if (!result?.response.body) return json(res, 404, { error: "Preview unavailable." });
+    res.setHeader("Content-Type", result.response.headers.get("content-type"));
+    return await pipeline(Readable.fromWeb(result.response.body), res);
+  }
+  if (action === "admin-cover") {
+    if (body.file !== null) {
+      if (!validDriveId(body.file)) return json(res, 400, { error: "Choose a photograph." });
+      const photo = await checkedPhoto(g.drive_folder_id, body.file);
+      if (!photo.thumbnailLink) return json(res, 400, { error: "Choose a photo with a preview." });
+    }
+    patch = { cover_file_id: body.file };
+  } else if (action === "admin-publish") {
     if (g.expires_at && Date.parse(g.expires_at) <= Date.now()) return json(res, 400, { error: "This gallery has expired." });
     if (!(await listPhotos(g.drive_folder_id)).files.length) return json(res, 400, { error: "Add photographs directly inside the folder before publishing." });
     patch = { published: true, session_version: randomUUID() };
@@ -100,7 +119,7 @@ export default async function handler(req, res) {
       const page = safeText(req.query.page);
       if (page.length > 2000) return json(res, 400, { error: "Invalid page." });
       const photos = await listPhotos(g.drive_folder_id, page || undefined);
-      return json(res, 200, { title: g.title, shootDate: g.shoot_date, expiresAt: g.expires_at, photos: photos.files.map(publicPhoto), nextPage: photos.nextPageToken });
+      return json(res, 200, { title: g.title, coverId: g.cover_file_id, shootDate: g.shoot_date, expiresAt: g.expires_at, photos: photos.files.map(publicPhoto), nextPage: photos.nextPageToken });
     }
     if (action === "preview" || action === "download") {
       const file = safeText(req.query.file);

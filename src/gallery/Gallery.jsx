@@ -5,8 +5,9 @@ import "./gallery.css";
 const api = (slug, action, extra = {}) => "/api/gallery?" + new URLSearchParams({ slug, action, ...extra });
 const dateLabel = value => value ? new Intl.DateTimeFormat("en-PH", { dateStyle: "long", timeZone: "Asia/Manila" }).format(new Date(value + "T12:00:00+08:00")) : "";
 
-function Photo({ slug, photo, className = "", ...props }) {
+function Photo({ slug, photo, className = "", fallback, ...props }) {
   const [failed, setFailed] = useState(false);
+  if (failed && fallback) return <Photo slug={slug} photo={fallback} className={className} {...props}/>;
   if (!photo.hasPreview || failed) return <div className={"ag-photo-empty " + className} {...props}><ImageIcon size={28}/><span>Preview unavailable</span></div>;
   return <img className={className} src={api(slug, "preview", { file: photo.id })} alt={photo.name} loading="lazy" onError={() => setFailed(true)} {...props}/>;
 }
@@ -62,6 +63,8 @@ function GalleryContent({ slug }) {
   }
   const toggle = id => setFavourites(old => old.includes(id) ? old.filter(value => value !== id) : [...old, id]);
   const photos = gallery?.photos || [], visible = onlyFavourites ? photos.filter(p => favourites.includes(p.id)) : photos;
+  const first = photos.find(photo => photo.hasPreview);
+  const cover = gallery?.coverId ? { id: gallery.coverId, name: gallery.title, hasPreview: true } : first;
   const activePhoto = photos.find(p => p.id === active);
   return <main className="ag-public">
     <header className="ag-header"><a href="/" className="ag-brand">Abelle <em>Studios</em></a><div className="ag-header-right">{phase === "open" ? <button className="ag-quiet" onClick={lock} disabled={busy}><LockKeyhole size={15}/> Lock gallery</button> : <span><LockKeyhole size={14}/> Private gallery</span>}</div></header>
@@ -72,7 +75,7 @@ function GalleryContent({ slug }) {
       {error && <p className="ag-error" role="alert">{error}</p>}
     </div></section> : <>
       <section className="ag-hero">
-        {photos[0] && <Photo key={photos[0].id} slug={slug} photo={photos[0]} className="ag-cover" loading="eager"/>}
+        {cover && <Photo key={cover.id} slug={slug} photo={cover} fallback={first?.id !== cover.id ? first : null} className="ag-cover" loading="eager"/>}
         <div className="ag-hero-copy"><p className="ag-kicker">Your private collection</p><h1>{gallery.title}</h1>{gallery.shootDate && <p>{dateLabel(gallery.shootDate)}</p>}<p className="ag-subcopy">Captured with love. Yours to keep.</p></div>
       </section>
       <section className="ag-collection">

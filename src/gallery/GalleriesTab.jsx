@@ -11,7 +11,82 @@ async function call(action, slug, body) {
 }
 const galleryURL = slug => location.origin + "/gallery/" + slug;
 const statusOf = gallery => gallery.expires_at && Date.parse(gallery.expires_at) <= Date.now() ? "Expired" : gallery.published ? "Published" : "Draft";
+function CoverTile({ slug, photo, selected, choose }) {
+  const [src, setSrc] = useState("");
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    let url;
+    async function load() {
+      const response = await adminFetch("/api/gallery?" + new URLSearchParams({ action: "admin-thumbnail", slug }), {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ file: photo.id }), signal: controller.signal
+      });
+      if (!response.ok) throw new Error();
+      const blob = await response.blob();
+      if (!controller.signal.aborted) {
+        url = URL.createObjectURL(blob);
+        setSrc(url);
+      }
+    }
+    load().catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    return () => { controller.abort(); if (url) URL.revokeObjectURL(url); };
+  }, [slug, photo.id]);
+  return <button type="button" className="ag-tile" aria-pressed={selected} disabled={!src || failed} onClick={choose}>
+    {failed ? "Unavailable" : src ? <img src={src} alt="" onError={() => setFailed(true)}/> : "Loading…"}
+    <span>{selected ? "✓ " : ""}{photo.name}</span>
+  </button>;
+}
+
+function CoverPicker({ gallery, close, saved }) {
+  const [photos, setPhotos] = useState([]), [page, setPage] = useState(null);
+  const [start, setStart] = useState(0), [selected, select] = useState(gallery.cover_file_id ?? null);
+  const [pending, setPending] = useState(true), [saving, setSaving] = useState(false), [error, setError] = useState("");
+  const slug = gallery.slug;
+  useEffect(() => {
+    let current = true;
+    call("admin-photos", slug, { page }).then(data => {
+      if (current) {
+        setPhotos(old => [...old, ...data.photos.filter(p => p.hasPreview)]);
+        setNext(data.nextPage);
+      }
+    }).catch(e => { if (current) setError(e.message); })
+      .finally(() => { if (current) setPending(false); });
+    return () => { current = false; };
+  }, [slug, page]);
+  const [next, setNext] = useState(null);
+  async function save() {
+    setSaving(true); setError("");
+    try { saved((await call("admin-cover", slug, { file: selected })).gallery); }
+    catch (e) { setError(e.message); setSaving(false); }
+  }
+  return <dialog className="ag-dialog ag-picker" aria-label="Gallery cover" ref={openDialog}
+    onCancel={e => { e.preventDefault(); if (!saving) close(); }}>
+    <div className="ag-admin-heading"><h2>Gallery cover</h2><button className="ag-icon" disabled={saving} onClick={close} aria-label="Close"><X/></button></div>
+    <p>{gallery.title} · Clients see this photo after entering their code.</p>
+    <button className="ag-quiet" disabled={saving} aria-pressed={selected === null} onClick={() => select(null)}>{selected === null ? "✓ " : ""}Automatic · First available photo</button>
+    <div className="ag-cover-grid">{photos.slice(start, start + 8).map(photo =>
+      <CoverTile key={photo.id} slug={slug} photo={photo} selected={selected === photo.id} choose={() => select(photo.id)}/>
+    )}</div>
+    {pending ? <p>Loading photos…</p> : !photos.length && !error && <p>No previews available yet. Check the gallery folder in Drive.</p>}
+    <div className="ag-actions">
+      {start > 0 && <button className="ag-quiet" onClick={() => setStart(start - 8)}>Previous</button>}
+      {start + 8 < photos.length ? <button className="ag-quiet" onClick={() => setStart(start + 8)}>Next</button> :
+        next && <button className="ag-quiet" disabled={pending} onClick={() => { setPending(true); setPage(next); }}>Load more</button>}
+    </div>
+    {error && <p role="alert" className="ag-error">{error}</p>}
+    <button className="ag-primary" disabled={saving || selected === (gallery.cover_file_id ?? null)} onClick={save}>{saving ? "Saving…" : "Save cover"}</button>
+  </dialog>;
+}
+function openDialog(node) {
+  if (node && !node.open) node.showModal();
+}
+
 export default function GalleriesTab() {
+  const [picker, setPicker] = useState(null);
+  function coverButton(g) {
+    return <button type="button" className="ag-quiet" disabled={busy} onClick={() => setPicker(g)}><ImageIcon size={15}/>{g.cover_file_id ? "Change cover" : "Choose cover"}</button>;
+  }
   const [galleries, setGalleries] = useState([]), [loading, setLoading] = useState(true), [busy, setBusy] = useState(false);
   const [error, setError] = useState(""), [notice, setNotice] = useState(""), [create, setCreate] = useState(false), [generated, setGenerated] = useState(null), [search, setSearch] = useState("");
   const [form, setForm] = useState({ title: "", folder: "", shootDate: "", expiry: "" });
@@ -62,17 +137,23 @@ export default function GalleriesTab() {
       <div className="ag-admin-search"><input type="search" placeholder="Search galleries…" aria-label="Search galleries" value={search} onChange={e => setSearch(e.target.value)}/><button className="ag-quiet" onClick={() => { setError(""); refresh(); }} disabled={loading || busy}><RotateCcw size={15}/> Refresh</button></div>
       {error && !create && <div role="alert" className="ag-error ag-status">{error}</div>}{notice && <div role="status" className="ag-status">{notice}</div>}
       {loading ? <p className="ag-empty">Loading galleries…</p> : !visible.length ? <div className="ag-empty"><ImageIcon size={32}/><h3>{search ? "No matching galleries" : "No galleries yet"}</h3><p>{search ? "Try another search." : "Create a gallery from a dedicated client folder in Google Drive."}</p></div> : <div className="ag-admin-list">{visible.map(g => <article className="ag-admin-row" key={g.slug}><div className="ag-folder-icon"><FolderOpen size={24}/></div><div className="ag-row-name"><strong>{g.title}</strong><span>{g.shoot_date || "No shoot date"} · {g.expires_at ? "Expires " + new Date(g.expires_at).toLocaleDateString("en-PH", { timeZone: "Asia/Manila" }) : "No expiry"}</span></div><span className={"ag-pill " + (statusOf(g) === "Published" ? "ag-published" : "")}>{statusOf(g)}</span><div className="ag-actions">
+        {coverButton(g)}
         {statusOf(g) === "Published" ? <><button className="ag-quiet" onClick={() => copy(galleryURL(g.slug))}><Copy size={15}/> Link</button><a className="ag-quiet" href={galleryURL(g.slug)} target="_blank" rel="noreferrer"><ExternalLink size={15}/> Open</a><button className="ag-quiet" disabled={busy} onClick={() => update(g,"admin-unpublish")}>Unpublish</button></> : <button className="ag-primary" disabled={busy || statusOf(g) === "Expired"} onClick={() => update(g, "admin-publish")}>Publish</button>}
         <button className="ag-quiet" disabled={busy} onClick={() => update(g, "admin-rotate")}><LockKeyhole size={15}/> New code</button>
       </div></article>)}</div>}
     </div>
+    {picker && <CoverPicker gallery={picker} close={() => setPicker(null)} saved={gallery => {
+      setGalleries(old => old.map(g => g.slug === gallery.slug ? gallery : g));
+      setGenerated(old => old?.gallery.slug === gallery.slug ? { ...old, gallery } : old);
+      setNotice("Gallery cover saved."); setPicker(null);
+    }}/>}
     {create && <div className="ag-modal"><form className="ag-dialog" onSubmit={submit}><div className="ag-admin-heading"><h2>New private gallery</h2><button type="button" className="ag-icon" aria-label="Close" onClick={() => { setCreate(false); setError(""); }}><X/></button></div>
       <label>Gallery title<input required maxLength={120} value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} placeholder="e.g. The Santos Family"/></label>
       <label>Google Drive folder URL or ID<input required value={form.folder} onChange={e => setForm({ ...form, folder: e.target.value })} placeholder="Paste a private client folder link"/></label><p>Choose a direct subfolder of the dedicated studio gallery folder. No public sharing is needed.</p>
       <div className="ag-date-grid"><label>Shoot date<input type="date" value={form.shootDate} onChange={e => setForm({ ...form, shootDate: e.target.value })}/></label><label>Expires (optional)<input type="date" value={form.expiry} onChange={e => setForm({ ...form, expiry: e.target.value })}/></label></div>
       {error && <p role="alert" className="ag-error">{error}</p>}<button className="ag-primary" type="submit" disabled={busy}>{busy ? "Creating…" : "Create draft"}</button>
     </form></div>}
-    {generated && <div className="ag-modal"><section className="ag-dialog"><div className="ag-admin-heading"><h2>Private access details</h2><button className="ag-icon" aria-label="Close" onClick={() => { setGenerated(null); setError(""); setNotice(""); }} disabled={busy}><X/></button></div><p>Copy the code now. It cannot be retrieved after closing; you can generate a replacement later.</p><label>Gallery link<input readOnly value={galleryURL(generated.gallery.slug)}/></label><label>Access code<input readOnly value={generated.code}/></label>{!generated.gallery.published && <button className="ag-primary" disabled={busy} onClick={publishGenerated}>{busy ? "Publishing…" : "Publish gallery"}</button>}
+    {generated && <div className="ag-modal"><section className="ag-dialog"><div className="ag-admin-heading"><h2>Private access details</h2><button className="ag-icon" aria-label="Close" onClick={() => { setGenerated(null); setError(""); setNotice(""); }} disabled={busy}><X/></button></div><p>Copy the code now. It cannot be retrieved after closing; you can generate a replacement later.</p><label>Gallery link<input readOnly value={galleryURL(generated.gallery.slug)}/></label><label>Access code<input readOnly value={generated.code}/></label>{coverButton(generated.gallery)}{!generated.gallery.published && <button className="ag-primary" disabled={busy} onClick={publishGenerated}>{busy ? "Publishing…" : "Publish gallery"}</button>}
       <button className={generated.gallery.published ? "ag-primary" : "ag-quiet"} disabled={busy} onClick={() => copy(galleryURL(generated.gallery.slug) + "\nAccess code: " + generated.code)}><Copy size={17}/> Copy access details</button>
       {generated.gallery.published && <a className="ag-quiet" target="_blank" rel="noreferrer" href={galleryURL(generated.gallery.slug)}><ExternalLink size={15}/> Preview client gallery</a>}{notice && <p role="status">{notice}</p>}{error && <p role="alert" className="ag-error">{error}</p>}<p>{generated.gallery.published ? "The new access code is now active." : "Save the code and publish when the photographs are ready."}</p></section></div>}
   </div>;

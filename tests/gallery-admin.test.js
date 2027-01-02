@@ -49,6 +49,8 @@ test("admin gallery lifecycle: roles, folder safety, draft, publish, code rotati
       const itemId=url.pathname.split("/").at(-1);
       const photo={id:file,name:"fixture.jpg",mimeType:"image/jpeg",parents:[folder],size:"12000",thumbnailLink:"https://lh3.googleusercontent.com/fixture=s220"};
       if(itemId === "files") return Response.json({files:url.searchParams.get("q").includes(folder)?[photo]:[]});
+      if(itemId === "other-client-photo") return Response.json({...photo,id:itemId,parents:[unrelated]});
+      if(itemId === "second-client-photo") return Response.json({...photo,id:itemId});
       if(itemId === file) return Response.json(photo);
       return Response.json({id:itemId,mimeType:"application/vnd.google-apps.folder",parents:[itemId===unrelated?"other-root":root]});
     }
@@ -75,6 +77,16 @@ test("admin gallery lifecycle: roles, folder safety, draft, publish, code rotati
   const emptyCreate = await request("admin-create",{body:{...form,folder:empty,title:"Empty fixture"}});
   assert.equal(emptyCreate.statusCode,201);
   assert.equal((await request("admin-publish",{slug:emptyCreate.body.gallery.slug,body:{}})).statusCode,400);
+  await t.test("private draft covers require admin access and a photo inside the gallery", async () => {
+    assert.equal((await request("admin-photos",{slug,body:{},role:"fixture-customer"})).statusCode,403);
+    assert.equal((await request("admin-thumbnail",{slug,body:{file},role:""})).statusCode,401);
+    assert.equal((await request("admin-cover",{slug,body:{file},role:"fixture-customer"})).statusCode,403);
+    const choices = await request("admin-photos",{slug,body:{}});
+    assert.equal(choices.body.photos[0].id,file);
+    assert.equal(choices.body.photos[0].thumbnailLink,undefined);
+    assert.equal((await request("admin-cover",{slug,body:{file:"other-client-photo"}})).statusCode,400);
+    assert.equal((await request("admin-cover",{slug,body:{file}})).body.gallery.cover_file_id,file);
+  });
   const published = await request("admin-publish",{slug,body:{}});
   assert.equal(published.statusCode,200);assert.equal(published.body.gallery.published,true);
   const unlock = await request("unlock",{slug,body:{code},role:""});
@@ -82,6 +94,17 @@ test("admin gallery lifecycle: roles, folder safety, draft, publish, code rotati
   const cookie=unlock.headers["set-cookie"].split(";")[0];
   const photos=await request("list",{slug,cookie,role:""});
   assert.equal(photos.statusCode,200); assert.equal(photos.body.photos[0].id,file);
+  await t.test("changing and resetting a published cover preserves order and session", async () => {
+    assert.equal(photos.body.coverId,file);
+    assert.equal((await request("list",{slug,role:""})).statusCode,401);
+    const second = "second-client-photo";
+    assert.equal((await request("admin-cover",{slug,body:{file:second}})).statusCode,200);
+    const changed = await request("list",{slug,cookie,role:""});
+    assert.equal(changed.body.coverId,second);
+    assert.deepEqual(changed.body.photos,photos.body.photos);
+    assert.equal((await request("admin-cover",{slug,body:{file:null}})).statusCode,200);
+    assert.equal((await request("list",{slug,cookie,role:""})).body.coverId,null);
+  });
   const rotate=await request("admin-rotate",{slug,body:{}});
   assert.equal(rotate.statusCode,200);assert.notEqual(rotate.body.code,code);
   assert.equal((await request("list",{slug,cookie,role:""})).statusCode,401);

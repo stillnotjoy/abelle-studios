@@ -14,3 +14,5 @@ alter table public.client_galleries enable row level security;
 revoke all on public.client_galleries from public, anon, authenticated, service_role;
 grant select, insert, update, delete on public.client_galleries to service_role;
 -- No public or authenticated policies: server uses service_role after authorization.
+
+alter table public.client_galleries add column if not exists cover_file_id text;

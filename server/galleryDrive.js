@@ -52,16 +52,20 @@ export function thumbnailCandidates(link) {
   larger.pathname = larger.pathname.replace(/=s\d+$/, "=s1400");
   return larger.href === url.href ? [url.href] : [larger.href, url.href];
 }
-export async function photoResponse(folderId, fileId, preview) {
+export async function checkedPhoto(folderId, fileId) {
   await verifyFolder(folderId);
   const file = await metadata(fileId);
   if (!assertDirectChild(file, folderId)) throw new Error("This photograph is not available in this gallery.");
+  return file;
+}
+export async function photoResponse(folderId, fileId, preview, small = false) {
+  const file = await checkedPhoto(folderId, fileId);
   if (!preview) return { file, response: await drive("files/" + fileId, { alt: "media" }) };
   const urls = thumbnailCandidates(file.thumbnailLink);
   if (!urls.length) return null;
   const token = await accessToken();
   // Only credentialed, same-provider thumbnail requests; no redirects.
-  for (const url of urls) {
+  for (const url of (small ? urls.slice(-1) : urls)) {
     try {
       const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, redirect: "error", cache: "no-store" });
       if (response.ok && String(response.headers.get("content-type")).startsWith("image/")) return { file, response };
