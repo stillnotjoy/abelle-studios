@@ -1,3 +1,4 @@
+import { galleryMessage, deliverGallery } from "./galleryEmail.js";
 import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -59,6 +60,11 @@ async function adminAction(req, res, action, slug) {
   if (!validSlug(slug)) return json(res, 400, { error: "Invalid gallery." });
   const g = await bySlug(slug);
   if (!g) return json(res, 404, { error: "Gallery not found." });
+  if (action === "admin-email-review" || action === "admin-email-send") {
+    const message = galleryMessage(g, body);
+    if (action === "admin-email-review") return json(res, 200, { ...message, connected: Boolean(process.env.GALLERY_MAIL_KEY?.length >= 32 && process.env.GOOGLE_APPS_SCRIPT_URL && process.env.GOOGLE_APPS_SCRIPT_SECRET) });
+    return json(res, 200, await deliverGallery(message, body.approval));
+  }
   let patch, code;
   if (action === "admin-photos") {
     const page = safeText(body.page);

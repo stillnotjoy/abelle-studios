@@ -82,7 +82,61 @@ function openDialog(node) {
   if (node && !node.open) node.showModal();
 }
 
+function GalleryEmail({ gallery, code, close }) {
+  const [to, setTo] = useState(""), [access, setAccess] = useState(code || "");
+  const [review, setReview] = useState(null), [busy, setBusy] = useState(false);
+  const [error, setError] = useState(""), [sent, setSent] = useState(false);
+  const [copied, setCopied] = useState(false);
+  async function submit(event) {
+    event.preventDefault();
+    if (busy || sent) return;
+    setBusy(true); setError("");
+    try {
+      const body = { to: to.trim(), code: access.trim() };
+      if (!review) setReview(await call("admin-email-review", gallery.slug, body));
+      else {
+        const result = await call("admin-email-send", gallery.slug, { ...body, approval: review.review });
+        if (result.sent) setSent(true);
+      }
+    } catch (e) { setError(e.message); } finally { setBusy(false); }
+  }
+  return <dialog ref={openDialog} className="ag-dialog ag-picker" aria-label="Email gallery"
+    onCancel={e => { e.preventDefault(); if (!busy) close(); }}>
+    <div className="ag-admin-heading"><h2>{sent ? "Email sent" : review ? "Review email" : "Email gallery"}</h2>
+      <button type="button" className="ag-icon" disabled={busy} onClick={close} aria-label="Close"><X/></button></div>
+    {sent ? <p role="status">Gmail accepted the email to {review.to}.</p> :
+      <form onSubmit={submit} style={{display:"grid",gap:14,minWidth:0,overflowWrap:"anywhere"}}>
+        {!review ? <>
+          <strong>{gallery.title}</strong>
+          <label>Recipient email<input required type="email" autoComplete="off" maxLength={254} value={to} onChange={e => setTo(e.target.value)}/></label>
+          {!code && <label>Current access code<input required autoComplete="off" maxLength={24} value={access} onChange={e => setAccess(e.target.value)}/></label>}
+          <p>This email includes both the gallery link and access code. Check the address carefully.</p>
+          <button className="ag-primary" disabled={busy}>{busy ? "Preparing…" : "Review email"}</button>
+        </> : <>
+          {review.preview && <p><strong>Studio test only.</strong> This preview link may require a Vercel login. Use your own address.</p>}
+          <div>To <strong>{review.to}</strong><br/>{review.subject}</div>
+          <small>{review.link}</small>
+          <iframe title="Email preview" sandbox="" referrerPolicy="no-referrer" srcDoc={review.html} style={{width:"100%",border:0,height:"45vh"}}/>
+          {!review.connected && <p>Sending is unavailable until Apps Script is connected. You can copy the draft below.</p>}
+          <div className="ag-actions">
+            <button type="button" className="ag-quiet" disabled={busy} onClick={() => { setReview(null); setError(""); setCopied(false); }}>Edit</button>
+            <button type="button" className="ag-quiet" onClick={async () => {
+              try { await navigator.clipboard.writeText(review.subject + "\n\n" + review.text); setCopied(true); }
+              catch { setError("Could not copy the draft."); }
+            }}>{copied ? "Copied" : "Copy draft"}</button>
+            <button className="ag-primary" type="submit" disabled={busy || !review.connected}>{busy ? "Sending…" : "Approve & send"}</button>
+          </div>
+        </>}
+        {error && <p role="alert" className="ag-error">{error}</p>}
+      </form>}
+  </dialog>;
+}
+
 export default function GalleriesTab() {
+  const [email, setEmail] = useState(null);
+  function emailButton(gallery, code) {
+    return <button type="button" className="ag-quiet" disabled={busy} onClick={() => setEmail({ gallery, code })}>Email gallery</button>;
+  }
   const [picker, setPicker] = useState(null);
   function coverButton(g) {
     return <button type="button" className="ag-quiet" disabled={busy} onClick={() => setPicker(g)}><ImageIcon size={15}/>{g.cover_file_id ? "Change cover" : "Choose cover"}</button>;
@@ -138,10 +192,12 @@ export default function GalleriesTab() {
       {error && !create && <div role="alert" className="ag-error ag-status">{error}</div>}{notice && <div role="status" className="ag-status">{notice}</div>}
       {loading ? <p className="ag-empty">Loading galleries…</p> : !visible.length ? <div className="ag-empty"><ImageIcon size={32}/><h3>{search ? "No matching galleries" : "No galleries yet"}</h3><p>{search ? "Try another search." : "Create a gallery from a dedicated client folder in Google Drive."}</p></div> : <div className="ag-admin-list">{visible.map(g => <article className="ag-admin-row" key={g.slug}><div className="ag-folder-icon"><FolderOpen size={24}/></div><div className="ag-row-name"><strong>{g.title}</strong><span>{g.shoot_date || "No shoot date"} · {g.expires_at ? "Expires " + new Date(g.expires_at).toLocaleDateString("en-PH", { timeZone: "Asia/Manila" }) : "No expiry"}</span></div><span className={"ag-pill " + (statusOf(g) === "Published" ? "ag-published" : "")}>{statusOf(g)}</span><div className="ag-actions">
         {coverButton(g)}
+        {statusOf(g) === "Published" && emailButton(g)}
         {statusOf(g) === "Published" ? <><button className="ag-quiet" onClick={() => copy(galleryURL(g.slug))}><Copy size={15}/> Link</button><a className="ag-quiet" href={galleryURL(g.slug)} target="_blank" rel="noreferrer"><ExternalLink size={15}/> Open</a><button className="ag-quiet" disabled={busy} onClick={() => update(g,"admin-unpublish")}>Unpublish</button></> : <button className="ag-primary" disabled={busy || statusOf(g) === "Expired"} onClick={() => update(g, "admin-publish")}>Publish</button>}
         <button className="ag-quiet" disabled={busy} onClick={() => update(g, "admin-rotate")}><LockKeyhole size={15}/> New code</button>
       </div></article>)}</div>}
     </div>
+    {email && <GalleryEmail {...email} close={() => setEmail(null)}/>}
     {picker && <CoverPicker gallery={picker} close={() => setPicker(null)} saved={gallery => {
       setGalleries(old => old.map(g => g.slug === gallery.slug ? gallery : g));
       setGenerated(old => old?.gallery.slug === gallery.slug ? { ...old, gallery } : old);
@@ -155,6 +211,7 @@ export default function GalleriesTab() {
     </form></div>}
     {generated && <div className="ag-modal"><section className="ag-dialog"><div className="ag-admin-heading"><h2>Private access details</h2><button className="ag-icon" aria-label="Close" onClick={() => { setGenerated(null); setError(""); setNotice(""); }} disabled={busy}><X/></button></div><p>Copy the code now. It cannot be retrieved after closing; you can generate a replacement later.</p><label>Gallery link<input readOnly value={galleryURL(generated.gallery.slug)}/></label><label>Access code<input readOnly value={generated.code}/></label>{coverButton(generated.gallery)}{!generated.gallery.published && <button className="ag-primary" disabled={busy} onClick={publishGenerated}>{busy ? "Publishing…" : "Publish gallery"}</button>}
       <button className={generated.gallery.published ? "ag-primary" : "ag-quiet"} disabled={busy} onClick={() => copy(galleryURL(generated.gallery.slug) + "\nAccess code: " + generated.code)}><Copy size={17}/> Copy access details</button>
+      {generated.gallery.published && emailButton(generated.gallery, generated.code)}
       {generated.gallery.published && <a className="ag-quiet" target="_blank" rel="noreferrer" href={galleryURL(generated.gallery.slug)}><ExternalLink size={15}/> Preview client gallery</a>}{notice && <p role="status">{notice}</p>}{error && <p role="alert" className="ag-error">{error}</p>}<p>{generated.gallery.published ? "The new access code is now active." : "Save the code and publish when the photographs are ready."}</p></section></div>}
   </div>;
 }
