@@ -1,6 +1,6 @@
 # Abelle Studios — private gallery pilot
 
-This is an isolated, opt-in feature. Existing booking, payment, mail, calendar and folder-creation routes are untouched. It is not enabled by default. Do not launch with real clients until the pilot succeeds.
+This is an isolated, opt-in feature. Existing booking, payment, mail, calendar and folder-creation handlers are unchanged. The gallery is dispatched via the existing admin-tools function to avoid adding to Vercel’s function count. It is not enabled by default. Do not launch with real clients until the pilot succeeds.
 
 ## Test environment setup
 

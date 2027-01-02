@@ -1,11 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { requireAdmin } from "../server/adminAuth.js";
-import { listPhotos, photoResponse, verifyFolder } from "../server/galleryDrive.js";
-import { newSlug, newCode, digestCode, validSlug, validDriveId, isOpen, safeEqual, issueSession, verifySession, cookieName, readCookie, sessionCookie, publicPhoto } from "../server/gallerySecurity.js";
+import { requireAdmin } from "./adminAuth.js";
+import { listPhotos, photoResponse, verifyFolder } from "./galleryDrive.js";
+import { newSlug, newCode, digestCode, validSlug, validDriveId, isOpen, safeEqual, issueSession, verifySession, cookieName, readCookie, sessionCookie, publicPhoto } from "./gallerySecurity.js";
 
-export const config = { maxDuration: 60 };
 const adminFields = "slug,title,shoot_date,drive_folder_id,published,expires_at,created_at";
 const internalFields = adminFields + ",access_hash,session_version";
 const json = (res, status, data) => res.status(status).json(data);

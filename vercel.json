@@ -5,6 +5,10 @@
   ],
   "rewrites": [
     {
+      "source": "/api/gallery",
+      "destination": "/api/admin-tools?tool=client-gallery"
+    },
+    {
       "source": "/api/admin-calendar-sync",
       "destination": "/api/admin-tools?tool=calendar-sync"
     },

@@ -6,7 +6,7 @@ process.env.GALLERY_ENABLED = "true";
 process.env.GALLERY_SESSION_SECRET = "synthetic-only-test-secret-1234567890";
 process.env.SUPABASE_URL = "https://test.invalid";
 process.env.SUPABASE_SERVICE_ROLE_KEY = "synthetic-only";
-const { default: handler } = await import("../api/gallery.js");
+const { default: handler } = await import("../server/galleryHandler.js");
 const code = newCode();
 const g = { slug: newSlug(), access_hash: digestCode(code), session_version: randomUUID(), published: true, expires_at: null, drive_folder_id: "syntheticfolder" };
 function result() {
