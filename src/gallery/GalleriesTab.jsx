@@ -144,8 +144,10 @@ export default function GalleriesTab() {
   const [galleries, setGalleries] = useState([]), [loading, setLoading] = useState(true), [busy, setBusy] = useState(false);
   const [error, setError] = useState(""), [notice, setNotice] = useState(""), [create, setCreate] = useState(false), [generated, setGenerated] = useState(null), [search, setSearch] = useState("");
   const [form, setForm] = useState({ title: "", folder: "", shootDate: "", expiry: "" });
+  const [trash, setTrash] = useState(false), [selected, setSelected] = useState([]);
+  const [pending, setPending] = useState(null);
   async function refresh() {
-    setLoading(true);
+    setLoading(true); setSelected([]);
     try { const result = await call("admin-list"); setGalleries(result.galleries); }
     catch (e) { setError(e.message); } finally { setLoading(false); }
   }
@@ -182,21 +184,91 @@ export default function GalleriesTab() {
       setNotice("Gallery published. You can now share the private access details.");
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   }
-  const visible = galleries.filter(g => g.title.toLowerCase().includes(search.toLowerCase()));
-  const expired = galleries.filter(g => statusOf(g) === "Expired").length;
+  const active = galleries.filter(g => !g.deleted_at);
+  const deleted = galleries.filter(g => g.deleted_at).sort((a,b) => Date.parse(b.deleted_at) - Date.parse(a.deleted_at));
+  const visible = (trash ? deleted : active).filter(g => g.title.toLowerCase().includes(search.toLowerCase()));
+  const chosen = visible.filter(g => selected.includes(g.slug));
+  const expired = active.filter(g => statusOf(g) === "Expired").length;
+  const deadline = g => Date.parse(g.deleted_at) + 30 * 86400000;
+  const canRestore = g => deadline(g) > Date.now();
+  const deadlineLabel = g => new Date(deadline(g)).toLocaleString("en-PH", { timeZone:"Asia/Manila", dateStyle:"medium", timeStyle:"short" });
+  function switchTab(value) {
+    setTrash(value); setSearch(""); setSelected([]); setNotice(""); setError("");
+  }
+  function confirmChange(operation, rows, label) {
+    setNotice(""); setError("");
+    setPending({operation, rows, label});
+  }
+  async function applyChange() {
+    if (busy || !pending) return;
+    const {operation, rows} = pending;
+    setBusy(true);
+    try {
+      const items = rows.map(({slug, deleted_at}) => ({slug, deleted_at}));
+      const {count} = await call("admin-" + operation, null, {confirm:operation, items});
+      const action = {trash:"moved to Trash",restore:"restored as unpublished drafts",purge:"permanently deleted"}[operation];
+      setNotice(count + (count === 1 ? " gallery " : " galleries ") + (count === 1 ? action.replace("drafts","a draft") : action) + ".");
+      setSelected([]); setPending(null); setSearch("");
+      const changed = new Set(rows.map(g => g.slug));
+      setGalleries(old => old.filter(g => !changed.has(g.slug)));
+      await refresh();
+    } catch (e) { setPending(null); setError(e.message); }
+    finally { setBusy(false); }
+  }
   return <div className="ag-admin">
-    <div className="ag-stat-grid">{[["Galleries", galleries.length], ["Published", galleries.filter(g => statusOf(g) === "Published").length], ["Drafts", galleries.filter(g => statusOf(g) === "Draft").length], ["Expired", expired]].map(([label, value]) => <div className="ag-stat" key={label}><span>{label}</span><strong>{loading ? "—" : value}</strong></div>)}</div>
+    <div className="ag-stat-grid">{[["Galleries", active.length], ["Published", active.filter(g => statusOf(g) === "Published").length], ["Drafts", active.filter(g => statusOf(g) === "Draft").length], ["Expired", expired]].map(([label, value]) => <div className="ag-stat" key={label}><span>{label}</span><strong>{loading ? "—" : value}</strong></div>)}</div>
     <div className="ag-admin-panel">
-      <div className="ag-admin-heading"><div><h2>Client collections</h2><p>Private delivery from your studio's Google Drive folders.</p></div><button type="button" className="ag-primary" onClick={() => { setCreate(true); setError(""); }} disabled={loading || busy}><Plus size={18}/> New gallery</button></div>
-      <div className="ag-admin-search"><input type="search" placeholder="Search galleries…" aria-label="Search galleries" value={search} onChange={e => setSearch(e.target.value)}/><button className="ag-quiet" onClick={() => { setError(""); refresh(); }} disabled={loading || busy}><RotateCcw size={15}/> Refresh</button></div>
+      <div className="ag-admin-heading"><div><h2>Client collections</h2><p>Private delivery from your studio's Google Drive folders.</p></div>{!trash && <button type="button" className="ag-primary" onClick={() => { setCreate(true); setError(""); }} disabled={loading || busy}><Plus size={18}/> New gallery</button>}</div>
+      <div className="ag-actions ag-trash-tabs" aria-label="Gallery views">
+        <button className={trash ? "ag-quiet" : "ag-primary"} aria-pressed={!trash} disabled={busy} onClick={() => switchTab(false)}>Galleries ({active.length})</button>
+        <button className={trash ? "ag-primary" : "ag-quiet"} aria-pressed={trash} disabled={busy} onClick={() => switchTab(true)}>Trash ({deleted.length})</button>
+        {trash && !search && deleted.length > 0 && <button className="ag-quiet ag-danger" disabled={busy || loading} onClick={() => confirmChange("purge",deleted,"Empty Trash")}>Empty Trash</button>}
+      </div>
+      {trash && <p className="ag-trash-note">Restore galleries within 30 days. After that, hourly cleanup removes their records. Original photos stay in Google Drive.</p>}
+      <div className="ag-admin-search"><input type="search" placeholder="Search galleries…" aria-label="Search galleries" value={search} onChange={e => { setSearch(e.target.value); setSelected([]); }}/><button className="ag-quiet" onClick={() => { setError(""); refresh(); }} disabled={loading || busy}><RotateCcw size={15}/> Refresh</button></div>
       {error && !create && <div role="alert" className="ag-error ag-status">{error}</div>}{notice && <div role="status" className="ag-status">{notice}</div>}
-      {loading ? <p className="ag-empty">Loading galleries…</p> : !visible.length ? <div className="ag-empty"><ImageIcon size={32}/><h3>{search ? "No matching galleries" : "No galleries yet"}</h3><p>{search ? "Try another search." : "Create a gallery from a dedicated client folder in Google Drive."}</p></div> : <div className="ag-admin-list">{visible.map(g => <article className="ag-admin-row" key={g.slug}><div className="ag-folder-icon"><FolderOpen size={24}/></div><div className="ag-row-name"><strong>{g.title}</strong><span>{g.shoot_date || "No shoot date"} · {g.expires_at ? "Expires " + new Date(g.expires_at).toLocaleDateString("en-PH", { timeZone: "Asia/Manila" }) : "No expiry"}</span></div><span className={"ag-pill " + (statusOf(g) === "Published" ? "ag-published" : "")}>{statusOf(g)}</span><div className="ag-actions">
+      {!loading && visible.length > 0 && <div className="ag-actions ag-bulk">
+        <label><input type="checkbox" disabled={busy} checked={chosen.length === visible.length} onChange={e => setSelected(e.target.checked ? visible.map(g => g.slug) : [])}/> Select all shown</label>
+        {chosen.length > 0 && <>
+          {trash && <button className="ag-quiet" disabled={busy || !chosen.every(canRestore)} onClick={() => confirmChange("restore",chosen,"Restore selected")}>Restore selected ({chosen.length})</button>}
+          <button className="ag-quiet ag-danger" disabled={busy} onClick={() => confirmChange(trash ? "purge" : "trash",chosen,trash ? "Delete permanently" : "Move to Trash")}>
+            {trash ? "Delete permanently" : "Move to Trash"} ({chosen.length})
+          </button>
+        </>}
+      </div>}
+      {loading ? <p className="ag-empty">Loading galleries…</p> : !visible.length ? <div className="ag-empty"><ImageIcon size={32}/><h3>{search ? "No matching galleries" : trash ? "Trash is empty" : "No galleries yet"}</h3><p>{search ? "Try another search." : trash ? "Deleted galleries will appear here." : "Create a gallery from a dedicated client folder in Google Drive."}</p></div> : <div className="ag-admin-list">{visible.map(g => <article className="ag-admin-row" key={g.slug}>
+        <input type="checkbox" aria-label={"Select " + g.title} disabled={busy} checked={selected.includes(g.slug)}
+          onChange={e => setSelected(e.target.checked ? [...selected,g.slug] : selected.filter(id => id !== g.slug))}/>
+        <div className="ag-folder-icon"><FolderOpen size={24}/></div><div className="ag-row-name"><strong>{g.title}</strong><span>{g.shoot_date || "No shoot date"} · {g.expires_at ? "Expires " + new Date(g.expires_at).toLocaleDateString("en-PH", { timeZone: "Asia/Manila" }) : "No expiry"}</span>
+        {trash && <span>{canRestore(g) ? "Restore before " + deadlineLabel(g) + " PHT" : "Awaiting permanent deletion"}</span>}
+        </div>{!trash && <span className={"ag-pill " + (statusOf(g) === "Published" ? "ag-published" : "")}>{!g.published && statusOf(g) === "Expired" ? "Draft · Expired" : statusOf(g)}</span>}
+        <div className="ag-actions">
+        {trash ? <>
+          <button className="ag-quiet" disabled={busy || !canRestore(g)} onClick={() => confirmChange("restore",[g],"Restore")}>Restore</button>
+          <button className="ag-quiet ag-danger" disabled={busy} onClick={() => confirmChange("purge",[g],"Delete permanently")}>Delete permanently</button>
+        </> : <>
         {coverButton(g)}
         {statusOf(g) === "Published" && emailButton(g)}
         {statusOf(g) === "Published" ? <><button className="ag-quiet" onClick={() => copy(galleryURL(g.slug))}><Copy size={15}/> Link</button><a className="ag-quiet" href={galleryURL(g.slug)} target="_blank" rel="noreferrer"><ExternalLink size={15}/> Open</a><button className="ag-quiet" disabled={busy} onClick={() => update(g,"admin-unpublish")}>Unpublish</button></> : <button className="ag-primary" disabled={busy || statusOf(g) === "Expired"} onClick={() => update(g, "admin-publish")}>Publish</button>}
         <button className="ag-quiet" disabled={busy} onClick={() => update(g, "admin-rotate")}><LockKeyhole size={15}/> New code</button>
+        <button className="ag-quiet ag-danger" disabled={busy} onClick={() => confirmChange("trash",[g],"Move to Trash")}>Move to Trash</button>
+        </>}
       </div></article>)}</div>}
     </div>
+    {pending && <dialog className="ag-dialog ag-picker ag-confirm" ref={openDialog} aria-label={pending.label}
+      onCancel={e => { e.preventDefault(); if (!busy) setPending(null); }}>
+      <h2>{pending.label}?</h2>
+      <p>{pending.operation === "purge" ? "This permanently deletes the listed gallery records. You cannot undo it." :
+          pending.operation === "restore" ? "These galleries will return as unpublished drafts. Existing expiry dates are kept. Clients cannot open them until you publish again." :
+          "Clients will lose access immediately. You have 30 days to restore these galleries."}</p>
+      <strong>{pending.rows.length} {pending.rows.length === 1 ? "gallery" : "galleries"}</strong>
+      <ul>{pending.rows.map(g => <li key={g.slug}>{g.title}{g.shoot_date && " · " + g.shoot_date}</li>)}</ul>
+      <p>Original photos in Google Drive will stay untouched.</p>
+      <div className="ag-actions">
+        <button className="ag-quiet" disabled={busy} onClick={() => setPending(null)}>Cancel</button>
+        <button className={"ag-primary" + (pending.operation === "restore" ? "" : " ag-destructive")} disabled={busy} onClick={applyChange}>{busy ? "Updating…" : pending.label}</button>
+      </div>
+    </dialog>}
     {email && <GalleryEmail {...email} close={() => setEmail(null)}/>}
     {picker && <CoverPicker gallery={picker} close={() => setPicker(null)} saved={gallery => {
       setGalleries(old => old.map(g => g.slug === gallery.slug ? gallery : g));

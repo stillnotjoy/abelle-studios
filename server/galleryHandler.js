@@ -6,7 +6,7 @@ import { requireAdmin } from "./adminAuth.js";
 import { checkedPhoto, listPhotos, photoResponse, verifyFolder } from "./galleryDrive.js";
 import { newSlug, newCode, digestCode, validSlug, validDriveId, isOpen, safeEqual, issueSession, verifySession, cookieName, readCookie, sessionCookie, publicPhoto } from "./gallerySecurity.js";
 
-const adminFields = "slug,title,shoot_date,drive_folder_id,cover_file_id,published,expires_at,created_at";
+const adminFields = "slug,title,shoot_date,drive_folder_id,cover_file_id,published,expires_at,created_at,deleted_at";
 const internalFields = adminFields + ",access_hash,session_version";
 const json = (res, status, data) => res.status(status).json(data);
 const safeText = v => typeof v === "string" ? v.trim() : "";
@@ -19,9 +19,10 @@ async function db(params, options = {}) {
   const { url, key } = dbSettings();
   // Preview and local testing must never write to the production gallery table.
   const table = process.env.VERCEL_ENV === "production" ? "client_galleries" : "client_galleries_pilot";
-  const endpoint = new URL(url + "/rest/v1/" + table);
+  const endpoint = new URL(url + "/rest/v1/" + (options.trash ? "rpc/" + table + "_trash" : table));
   for (const [k, v] of Object.entries(params)) endpoint.searchParams.set(k, v);
   const r = await fetch(endpoint, { method: options.method || "GET", headers: { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json", Prefer: "return=representation" }, ...(options.body ? { body: JSON.stringify(options.body) } : {}) });
+  if (!r.ok && options.trash) throw new Error("Could not update Trash. Refresh and check the selection before retrying.");
   if (!r.ok) throw new Error("Gallery database is unavailable. Check that the gallery migration has been applied.");
   return r.json();
 }
@@ -43,9 +44,34 @@ function folderId(value) {
 }
 async function adminAction(req, res, action, slug) {
   if (!await requireAdmin(req, res)) return;
-  if (action === "admin-list" && req.method === "GET") return json(res, 200, { galleries: await db({ select: adminFields, order: "created_at.desc", limit: "250" }) });
+  if (action === "admin-list" && req.method === "GET") {
+    const galleries = [];
+    let cursor;
+    do {
+      const rows = await db({ select: adminFields, order: "slug.asc", limit: "250", ...(cursor ? { slug: "gt." + cursor } : {}) });
+      galleries.push(...rows);
+      cursor = rows.length === 250 ? rows.at(-1).slug : null;
+    } while (cursor);
+    galleries.sort((a,b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+    return json(res, 200, { galleries });
+  }
   if (req.method !== "POST") return json(res, 405, { error: "Method not allowed." });
   const body = req.body || {};
+  if (["admin-trash", "admin-restore", "admin-purge"].includes(action)) {
+    const operation = action.slice(6);
+    if (!Array.isArray(body.items) || !body.items.length || body.confirm !== operation)
+      return json(res, 400, { error: "Confirm your gallery selection." });
+    const seen = new Set(), items = [];
+    for (const item of body.items) {
+      if (!validSlug(item?.slug) || seen.has(item.slug) ||
+          (operation === "trash" ? item.deleted_at != null : typeof item.deleted_at !== "string" || !Number.isFinite(Date.parse(item.deleted_at))))
+        return json(res, 400, { error: "Invalid selection. Refresh your galleries." });
+      seen.add(item.slug);
+      items.push({ slug: item.slug, deleted_at: item.deleted_at ?? null });
+    }
+    const count = await db({}, { method: "POST", trash: true, body: { operation, items } });
+    return json(res, 200, { count });
+  }
   if (action === "admin-create") {
     const title = safeText(body.title), id = folderId(body.folder);
     if (!title || title.length > 120) return json(res, 400, { error: "Enter a title of 1–120 characters." });
@@ -59,7 +85,7 @@ async function adminAction(req, res, action, slug) {
   }
   if (!validSlug(slug)) return json(res, 400, { error: "Invalid gallery." });
   const g = await bySlug(slug);
-  if (!g) return json(res, 404, { error: "Gallery not found." });
+  if (!g || g.deleted_at) return json(res, 404, { error: "Gallery not found." });
   if (action === "admin-email-review" || action === "admin-email-send") {
     const message = galleryMessage(g, body);
     if (action === "admin-email-review") return json(res, 200, { ...message, connected: Boolean(process.env.GALLERY_MAIL_KEY?.length >= 32 && process.env.GOOGLE_APPS_SCRIPT_URL && process.env.GOOGLE_APPS_SCRIPT_SECRET) });
@@ -92,7 +118,8 @@ async function adminAction(req, res, action, slug) {
   } else if (action === "admin-unpublish") patch = { published: false, session_version: randomUUID() };
   else if (action === "admin-rotate") { code = newCode(); patch = { access_hash: digestCode(code), session_version: randomUUID() }; }
   else return json(res, 404, { error: "Unknown action." });
-  const rows = await db({ slug: `eq.${slug}`, select: adminFields }, { method: "PATCH", body: patch });
+  const rows = await db({ slug: `eq.${slug}`, deleted_at: "is.null", select: adminFields }, { method: "PATCH", body: patch });
+  if (!rows.length) return json(res, 409, { error: "Gallery changed. Please refresh." });
   return json(res, 200, { gallery: rows[0], ...(code ? { code } : {}) });
 }
 export default async function handler(req, res) {

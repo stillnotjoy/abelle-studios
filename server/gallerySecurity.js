@@ -10,7 +10,7 @@ export function safeEqual(a, b) {
   const aa = Buffer.from(a), bb = Buffer.from(b);
   return aa.length === bb.length && timingSafeEqual(aa, bb);
 }
-export const isOpen = (g, now = Date.now()) => Boolean(g?.published && (!g.expires_at || Date.parse(g.expires_at) > now));
+export const isOpen = (g, now = Date.now()) => Boolean(g?.published && !g.deleted_at && (!g.expires_at || Date.parse(g.expires_at) > now));
 const signature = (g, expires, secret) => createHmac("sha256", secret).update(`${g.slug}:${g.access_hash}:${g.session_version}:${expires}`).digest("base64url");
 export function issueSession(g, secret, now = Date.now()) {
   const expires = Math.floor(Math.min(now + 8 * 3600000, g.expires_at ? Date.parse(g.expires_at) : Infinity) / 1000);
