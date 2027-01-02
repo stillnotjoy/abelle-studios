@@ -1,4 +1,4 @@
--- Apply explicitly to a test project first. No existing table is modified.
+-- Production table: apply only after explicit pilot approval. No existing table is modified.
 create table if not exists public.client_galleries (
   slug text primary key check (slug ~ '^[a-f0-9]{32}$'),
   title text not null check (char_length(title) between 1 and 120),
@@ -11,6 +11,6 @@ create table if not exists public.client_galleries (
   created_at timestamptz not null default now()
 );
 alter table public.client_galleries enable row level security;
-revoke all on public.client_galleries from anon, authenticated;
+revoke all on public.client_galleries from public, anon, authenticated, service_role;
 grant select, insert, update, delete on public.client_galleries to service_role;
 -- No public or authenticated policies: server uses service_role after authorization.

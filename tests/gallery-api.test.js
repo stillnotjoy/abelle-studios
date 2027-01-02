@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { newCode, newSlug, digestCode } from "../server/gallerySecurity.js";
 process.env.GALLERY_ENABLED = "true";
+process.env.VERCEL_ENV = "preview";
 process.env.GALLERY_SESSION_SECRET = "synthetic-only-test-secret-1234567890";
 process.env.SUPABASE_URL = "https://test.invalid";
 process.env.SUPABASE_SERVICE_ROLE_KEY = "synthetic-only";
@@ -20,6 +21,7 @@ test("API denies access before Drive lookup; unlock, revocation and admin auth w
     calls++;
     const url = new URL(input);
     assert.equal(url.hostname, "test.invalid", "Unauthorized request must never reach Drive");
+    assert.equal(url.pathname, "/rest/v1/client_galleries_pilot");
     return Response.json(url.searchParams.get("slug") === "eq." + g.slug ? [g] : []);
   };
   const req = (action, args={}) => ({ method:"GET", headers:{}, query:{ action,slug:g.slug }, ...args });

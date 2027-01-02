@@ -16,7 +16,9 @@ function dbSettings() {
 }
 async function db(params, options = {}) {
   const { url, key } = dbSettings();
-  const endpoint = new URL(url + "/rest/v1/client_galleries");
+  // Preview and local testing must never write to the production gallery table.
+  const table = process.env.VERCEL_ENV === "production" ? "client_galleries" : "client_galleries_pilot";
+  const endpoint = new URL(url + "/rest/v1/" + table);
   for (const [k, v] of Object.entries(params)) endpoint.searchParams.set(k, v);
   const r = await fetch(endpoint, { method: options.method || "GET", headers: { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json", Prefer: "return=representation" }, ...(options.body ? { body: JSON.stringify(options.body) } : {}) });
   if (!r.ok) throw new Error("Gallery database is unavailable. Check that the gallery migration has been applied.");
