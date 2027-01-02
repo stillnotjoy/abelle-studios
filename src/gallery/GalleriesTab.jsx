@@ -1,0 +1,67 @@
+import { useEffect, useState } from "react";
+import { Plus, Copy, FolderOpen, ExternalLink, RotateCcw, LockKeyhole, Image as ImageIcon, X } from "lucide-react";
+import { adminFetch } from "../admin/adminApi";
+import "./gallery.css";
+
+async function call(action, slug, body) {
+  const response = await adminFetch("/api/gallery?" + new URLSearchParams({ action, ...(slug ? { slug } : {}) }), body !== undefined ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "Gallery operation failed.");
+  return data;
+}
+const galleryURL = slug => location.origin + "/gallery/" + slug;
+const statusOf = gallery => gallery.expires_at && Date.parse(gallery.expires_at) <= Date.now() ? "Expired" : gallery.published ? "Published" : "Draft";
+export default function GalleriesTab() {
+  const [galleries, setGalleries] = useState([]), [loading, setLoading] = useState(true), [busy, setBusy] = useState(false);
+  const [error, setError] = useState(""), [notice, setNotice] = useState(""), [create, setCreate] = useState(false), [generated, setGenerated] = useState(null), [search, setSearch] = useState("");
+  const [form, setForm] = useState({ title: "", folder: "", shootDate: "", expiry: "" });
+  async function refresh() {
+    setLoading(true);
+    try { const result = await call("admin-list"); setGalleries(result.galleries); }
+    catch (e) { setError(e.message); } finally { setLoading(false); }
+  }
+  useEffect(() => { refresh(); }, []);
+  async function copy(value) {
+    try { await navigator.clipboard.writeText(value); setNotice("Copied to clipboard."); }
+    catch { setError("Clipboard unavailable. Select and copy the link or code instead."); }
+  }
+  async function submit(e) {
+    e.preventDefault(); setBusy(true); setError(""); setNotice("");
+    try {
+      const result = await call("admin-create", null, form);
+      setGalleries(old => [result.gallery, ...old]); setGenerated(result);
+      setCreate(false); setForm({ title: "", folder: "", shootDate: "", expiry: "" });
+    } catch (e) { setError(e.message); } finally { setBusy(false); }
+  }
+  async function update(g, action) {
+    if (action === "admin-rotate" && !window.confirm("Generate a new access code? The previous code and active client sessions will stop working.")) return;
+    if (action === "admin-unpublish" && !window.confirm("Unpublish this gallery? Clients will lose access immediately.")) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const result = await call(action, g.slug, {});
+      setGalleries(old => old.map(item => item.slug === g.slug ? result.gallery : item));
+      if (result.code) setGenerated(result); else setNotice(action === "admin-publish" ? "Gallery published." : "Gallery unpublished.");
+    } catch (e) { setError(e.message); } finally { setBusy(false); }
+  }
+  const visible = galleries.filter(g => g.title.toLowerCase().includes(search.toLowerCase()));
+  const expired = galleries.filter(g => statusOf(g) === "Expired").length;
+  return <div className="ag-admin">
+    <div className="ag-stat-grid">{[["Galleries", galleries.length], ["Published", galleries.filter(g => statusOf(g) === "Published").length], ["Drafts", galleries.filter(g => statusOf(g) === "Draft").length], ["Expired", expired]].map(([label, value]) => <div className="ag-stat" key={label}><span>{label}</span><strong>{loading ? "—" : value}</strong></div>)}</div>
+    <div className="ag-admin-panel">
+      <div className="ag-admin-heading"><div><h2>Client collections</h2><p>Private delivery from your studio's Google Drive folders.</p></div><button type="button" className="ag-primary" onClick={() => { setCreate(true); setError(""); }} disabled={loading || busy}><Plus size={18}/> New gallery</button></div>
+      <div className="ag-admin-search"><input type="search" placeholder="Search galleries…" value={search} onChange={e => setSearch(e.target.value)}/><button className="ag-quiet" onClick={() => { setError(""); refresh(); }} disabled={loading || busy}><RotateCcw size={15}/> Refresh</button></div>
+      {error && !create && <div role="alert" className="ag-error ag-status">{error}</div>}{notice && <div role="status" className="ag-status">{notice}</div>}
+      {loading ? <p className="ag-empty">Loading galleries…</p> : !visible.length ? <div className="ag-empty"><ImageIcon size={32}/><h3>{search ? "No matching galleries" : "No galleries yet"}</h3><p>{search ? "Try another search." : "Start with a dedicated Drive folder containing test photographs."}</p></div> : <div className="ag-admin-list">{visible.map(g => <article className="ag-admin-row" key={g.slug}><div className="ag-folder-icon"><FolderOpen size={24}/></div><div className="ag-row-name"><strong>{g.title}</strong><span>{g.shoot_date || "No shoot date"} · {g.expires_at ? "Expires " + new Date(g.expires_at).toLocaleDateString("en-PH", { timeZone: "Asia/Manila" }) : "No expiry"}</span></div><span className={"ag-pill " + (statusOf(g) === "Published" ? "ag-published" : "")}>{statusOf(g)}</span><div className="ag-actions">
+        {statusOf(g) === "Published" ? <><button className="ag-quiet" onClick={() => copy(galleryURL(g.slug))}><Copy size={15}/> Link</button><a className="ag-quiet" href={galleryURL(g.slug)} target="_blank" rel="noreferrer"><ExternalLink size={15}/> Open</a><button className="ag-quiet" disabled={busy} onClick={() => update(g,"admin-unpublish")}>Unpublish</button></> : <button className="ag-primary" disabled={busy || statusOf(g) === "Expired"} onClick={() => update(g, "admin-publish")}>Publish</button>}
+        <button className="ag-quiet" disabled={busy} onClick={() => update(g, "admin-rotate")}><LockKeyhole size={15}/> New code</button>
+      </div></article>)}</div>}
+    </div>
+    {create && <div className="ag-modal"><form className="ag-dialog" onSubmit={submit}><div className="ag-admin-heading"><h2>New private gallery</h2><button type="button" className="ag-icon" aria-label="Close" onClick={() => { setCreate(false); setError(""); }}><X/></button></div>
+      <label>Gallery title<input required maxLength={120} value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} placeholder="e.g. The Santos Family"/></label>
+      <label>Google Drive folder URL or ID<input required value={form.folder} onChange={e => setForm({ ...form, folder: e.target.value })} placeholder="Paste a private client folder link"/></label><p>Choose a direct subfolder of the dedicated studio gallery folder. No public sharing is needed.</p>
+      <div className="ag-date-grid"><label>Shoot date<input type="date" value={form.shootDate} onChange={e => setForm({ ...form, shootDate: e.target.value })}/></label><label>Expires (optional)<input type="date" value={form.expiry} onChange={e => setForm({ ...form, expiry: e.target.value })}/></label></div>
+      {error && <p role="alert" className="ag-error">{error}</p>}<button className="ag-primary" type="submit" disabled={busy}>{busy ? "Creating…" : "Create draft"}</button>
+    </form></div>}
+    {generated && <div className="ag-modal"><section className="ag-dialog"><div className="ag-admin-heading"><h2>Private access details</h2><button className="ag-icon" aria-label="Close" onClick={() => setGenerated(null)}><X/></button></div><p>Copy the code now. It cannot be retrieved after closing; you can generate a replacement later.</p><label>Gallery link<input readOnly value={galleryURL(generated.gallery.slug)}/></label><label>Access code<input readOnly value={generated.code}/></label><button className="ag-primary" onClick={() => copy(galleryURL(generated.gallery.slug) + "\nAccess code: " + generated.code)}><Copy size={17}/> Copy access details</button>{notice && <p role="status">{notice}</p>}{error && <p role="alert" className="ag-error">{error}</p>}<p>{generated.gallery.published ? "The new access code is now active." : "This gallery remains private until you publish it."}</p></section></div>}
+  </div>;
+}

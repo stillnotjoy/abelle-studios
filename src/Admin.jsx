@@ -12,6 +12,7 @@ import AdminTopbar from "./admin/components/AdminTopbar";
 import DashboardTab from "./admin/DashboardTab";
 import CalendarTab from "./admin/CalendarTab";
 import BookingsTab from "./admin/BookingsTab";
+import GalleriesTab from "./gallery/GalleriesTab";
 import CustomersTab from "./admin/CustomersTab";
 import PostProductionTab from "./admin/PostProductionTab";
 import RevenueTab from "./admin/RevenueTab";
@@ -51,6 +52,11 @@ const PAGE_DETAILS = {
     title: "Editing & delivery",
     description:
       "Move completed shoots through editing, file preparation, and client delivery.",
+  },
+
+  Galleries: {
+    title: "Client galleries",
+    description: "Publish private photo collections and manage client access.",
   },
 
   Revenue: {
@@ -337,6 +343,8 @@ function Admin() {
               "Editing Queue" && (
               <PostProductionTab />
             )}
+
+            {activeTab === "Galleries" && <GalleriesTab />}
 
             {activeTab === "Revenue" && (
               <RevenueTab />

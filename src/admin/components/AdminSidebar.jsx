@@ -7,6 +7,7 @@ const groups = [
     ["Bookings", "Bookings", CalendarDays],
     ["Customers", "Clients", Users],
     ["Editing Queue", "Editing & delivery", ImageIcon],
+    ["Galleries", "Client galleries", ImageIcon],
   ] },
   { title: "Business", items: [
     ["Revenue", "Finances", CreditCard, ["Tax / BIR"]],

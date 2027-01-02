@@ -1,3 +1,4 @@
+import Gallery from "./gallery/Gallery.jsx";
 import Admin from "./Admin.jsx";
 import BookingForm from "./BookingForm.jsx";
 import { useEffect, useMemo, useState } from "react";
@@ -2469,6 +2470,7 @@ function App() {
       <Route path="/" element={<PublicWebsite />} />
       <Route path="/book" element={<PublicWebsite standalone />} />
       <Route path="/admin/*" element={<Admin />} />
+      <Route path="/gallery/:slug" element={<Gallery />} />
     </Routes>
   );
 }
