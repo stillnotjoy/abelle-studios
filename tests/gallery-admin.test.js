@@ -105,6 +105,26 @@ test("admin gallery lifecycle: roles, folder safety, draft, publish, code rotati
     assert.equal((await request("admin-cover",{slug,body:{file:null}})).statusCode,200);
     assert.equal((await request("list",{slug,cookie,role:""})).body.coverId,null);
   });
+  await t.test("reviewing an invitation only reads data and requires an authorised admin", async () => {
+    const before = dbWrites;
+    const body = {to:"studio@example.test",code};
+    const env = process.env.VERCEL_URL;
+    process.env.VERCEL_URL = "abelle-studios-test-gabrielle-gamboas-projects.vercel.app";
+    try {
+      assert.equal((await request("admin-email-send",{slug,role:"",body})).statusCode,401);
+      assert.equal((await request("admin-email-review",{slug,role:"fixture-customer",body})).statusCode,403);
+      const review = await request("admin-email-review",{slug,body});
+      assert.equal(review.statusCode,200);
+      assert.ok(review.body.link.endsWith("/gallery/"+slug));
+      assert.ok(review.body.text.includes(code));
+      assert.equal(review.body.access_hash,undefined);
+      assert.equal((await request("admin-email-send",{slug,body})).statusCode,400);
+      assert.equal(dbWrites,before);
+    } finally {
+      if (env === undefined) delete process.env.VERCEL_URL;
+      else process.env.VERCEL_URL = env;
+    }
+  });
   const rotate=await request("admin-rotate",{slug,body:{}});
   assert.equal(rotate.statusCode,200);assert.notEqual(rotate.body.code,code);
   assert.equal((await request("list",{slug,cookie,role:""})).statusCode,401);
