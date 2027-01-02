@@ -40,17 +40,35 @@ export async function listPhotos(folderId, pageToken) {
   })).json();
   return { files: (result.files || []).filter(file => assertDirectChild(file, folderId)), nextPageToken: result.nextPageToken || null };
 }
+// Drive supplies short-lived, credentialed thumbnail URLs. When a known
+// Google image-size suffix is present, request a larger rendition first.
+// This is an optional enhancement, not a guaranteed Drive API capability.
+export function thumbnailCandidates(link) {
+  if (!link) return [];
+  let url;
+  try { url = new URL(link); } catch { return []; }
+  if (url.protocol !== "https:" || url.username || url.password || (url.port && url.port !== "443") || !/^(?:[a-z0-9-]+\.)*googleusercontent\.com$/i.test(url.hostname)) return [];
+  const larger = new URL(url);
+  larger.pathname = larger.pathname.replace(/=s\d+$/, "=s1400");
+  return larger.href === url.href ? [url.href] : [larger.href, url.href];
+}
 export async function photoResponse(folderId, fileId, preview) {
   await verifyFolder(folderId);
   const file = await metadata(fileId);
   if (!assertDirectChild(file, folderId)) throw new Error("This photograph is not available in this gallery.");
   if (!preview) return { file, response: await drive("files/" + fileId, { alt: "media" }) };
-  if (!file.thumbnailLink) return null;
-  const url = new URL(file.thumbnailLink);
-  if (url.protocol !== "https:" || !/^(?:[a-z0-9-]+\.)*googleusercontent\.com$/i.test(url.hostname)) return null;
-  // Do not forward credentials through arbitrary redirects.
-  const response = await fetch(url, { headers: { Authorization: `Bearer ${await accessToken()}` }, redirect: "error", cache: "no-store" });
-  if (!response.ok || !String(response.headers.get("content-type")).startsWith("image/")) return null;
-  return { file, response };
+  const urls = thumbnailCandidates(file.thumbnailLink);
+  if (!urls.length) return null;
+  const token = await accessToken();
+  // Only credentialed, same-provider thumbnail requests; no redirects.
+  for (const url of urls) {
+    try {
+      const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, redirect: "error", cache: "no-store" });
+      if (response.ok && String(response.headers.get("content-type")).startsWith("image/")) return { file, response };
+      await response.body?.cancel();
+    } catch {
+      // Google may reject a modified size; continue to its original thumbnail.
+    }
+  }
+  return null;
 }
-
