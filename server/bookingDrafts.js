@@ -4,6 +4,7 @@ export const isDraftId = (value) =>
 
 const fields = {
   clientName: 120, email: 254, phone: 40, packageId: 100,
+  customPackageName: 120, customPackagePrice: 30, customPackageDuration: 10, priceOverride: 30,
   shootDate: 10, shootTime: 8, amountPaid: 30, paymentReference: 200,
   paymentDate: 10, notes: 10000,
 };
@@ -13,6 +14,7 @@ const choice = (value, options, fallback) => options.includes(value) ? value : f
 export function normalizeDraftForm(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Draft form is required.");
   const form = Object.fromEntries(Object.entries(fields).map(([key, limit]) => [key, text(input[key], limit)]));
+  form.priceOverrideEnabled = input.priceOverrideEnabled === true;
   form.isHistoricalBooking = input.isHistoricalBooking === true;
   form.historicalWorkflowStatus = choice(input.historicalWorkflowStatus, ["DELIVERED", "FOR_EDITING"], "DELIVERED");
   form.paymentStatus = choice(input.paymentStatus, ["UNPAID", "PARTIAL", "PAID"], "UNPAID");
@@ -78,3 +80,4 @@ export async function markDraftConverted(id, request) {
     body: JSON.stringify({ status: "CONVERTED", form: {}, updated_at: new Date().toISOString() }),
   });
 }
+

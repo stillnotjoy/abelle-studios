@@ -1,5 +1,6 @@
 // api/admin-manual-bookings.js
 
+import { CUSTOM_PACKAGE_ID, validateBasePackage, bookingPackageDetails } from "../lib/manual-booking-package.js";
 import { requireAdmin } from "../server/adminAuth.js";
 import { isDraftId, listBookingDrafts, handleDraftAction, markDraftConverted } from "../server/bookingDrafts.js";
 import { getCrmBookedTimes } from "./available-slots.js";
@@ -359,6 +360,7 @@ async function getManualBookingById(
           "phone",
           "package_title",
           "package_price",
+          "package_details",
           "shoot_date",
           "shoot_time",
           "booking_status",
@@ -2153,24 +2155,12 @@ export default async function handler(
         });
       }
 
-      const selectedPackage =
-        await getPackageById(
-          packageId
-        );
-
-      if (!selectedPackage) {
-        return sendJson(res, 404, {
-          error:
-            "The selected package could not be found.",
-        });
-      }
-
-      if (!selectedPackage.is_active) {
-        return sendJson(res, 409, {
-          error:
-            "The selected package is currently disabled.",
-        });
-      }
+      const isCustomPackage = packageId === CUSTOM_PACKAGE_ID;
+      const selectedPackage = isCustomPackage ? null : await getPackageById(packageId);
+      if (!isCustomPackage && !selectedPackage) return sendJson(res, 404, {error: "The selected package could not be found."});
+      if (!isCustomPackage && !selectedPackage.is_active) return sendJson(res, 409, {error: "The selected package is currently disabled."});
+      const packageError = validateBasePackage(body, selectedPackage);
+      if (packageError) return sendJson(res, 400, {error: packageError});
 
       if (
         requestedAdditionalItems.length >
@@ -2238,6 +2228,7 @@ export default async function handler(
 
           additionalItems.push({
             type: "PACKAGE",
+            packageId: additionalPackageId,
             name: additionalPackage.name,
             price:
               additionalPackagePrice,
@@ -2288,36 +2279,12 @@ export default async function handler(
         });
       }
 
-      const basePackagePrice =
-        roundCurrency(
-          selectedPackage.default_price
-        );
-
-      const additionalItemsTotal =
-        roundCurrency(
-          additionalItems.reduce(
-            (total, item) =>
-              total + item.price,
-            0
-          )
-        );
-
-      const packagePrice =
-        roundCurrency(
-          basePackagePrice +
-            additionalItemsTotal
-        );
-
-      const durationMinutes =
-        additionalItems.reduce(
-          (total, item) =>
-            total +
-            item.durationMinutes,
-          Number(
-            selectedPackage.duration_minutes ||
-              40
-          )
-        );
+      let packageDetails;
+      try { packageDetails = bookingPackageDetails(body, selectedPackage, additionalItems); }
+      catch (error) { return sendJson(res, 400, {error: error.message}); }
+      const packagePrice = roundCurrency(packageDetails.basePrice + additionalItems.reduce((total, item) => total + item.price, 0));
+      const durationMinutes = packageDetails.durationMinutes;
+      if (isCustomPackage && Number(shootTime.slice(0,2))*60 + Number(shootTime.slice(3,5)) + durationMinutes > 1440) return sendJson(res, 400, {error:"A custom session must end on its scheduled day."});
 
       if (
         !Number.isFinite(
@@ -2394,7 +2361,7 @@ export default async function handler(
         );
 
       const combinedPackageTitle = [
-        selectedPackage.name,
+        packageDetails.name,
         ...additionalItems.map(
           (item) => item.name
         ),
@@ -2422,7 +2389,7 @@ export default async function handler(
      const bookingReference =
   getBookingReference(
     shootDate,
-    selectedPackage.name
+    packageDetails.name
   );
 
       const manualBookingPayload = {
@@ -2442,8 +2409,9 @@ export default async function handler(
          * before the Supabase insert.
          */
         package_id:
-          selectedPackage.id,
+          packageDetails.packageId,
 
+        package_details: packageDetails,
         duration_minutes:
           durationMinutes,
 
@@ -2535,10 +2503,15 @@ export default async function handler(
             : "PENDING",
       };
 
-      if (draftId && !isHistoricalBooking) {
+      if ((draftId || isCustomPackage) && !isHistoricalBooking) {
         const booked = await getCrmBookedTimes(shootDate);
-        if (booked.some((time) => time.slice(0, 5) === shootTime)) {
-          return sendJson(res, 409, { error: "This time is no longer available. Your draft is still saved; choose another time." });
+        const startMinutes = Number(shootTime.slice(0,2))*60 + Number(shootTime.slice(3,5));
+        const conflict = booked.some(time => {
+          const mins = Number(time.slice(0,2))*60 + Number(time.slice(3,5));
+          return mins >= startMinutes && mins < startMinutes + durationMinutes + 20;
+        });
+        if (conflict) {
+          return sendJson(res, 409, { error: "This session overlaps another booking. Choose another time or a shorter duration." });
         }
       }
 
@@ -2780,17 +2753,11 @@ export default async function handler(
           });
         }
 
-        const selectedPackage =
-          await getPackageById(
-            packageId
-          );
-
-        if (!selectedPackage) {
-          return sendJson(res, 404, {
-            error:
-              "The selected package could not be found.",
-          });
-        }
+        const isCustomPackage = packageId === CUSTOM_PACKAGE_ID;
+        const selectedPackage = isCustomPackage ? null : await getPackageById(packageId);
+        if (!isCustomPackage && !selectedPackage) return sendJson(res, 404, {error: "The selected package could not be found."});
+        const packageError = validateBasePackage(body, selectedPackage);
+        if (packageError) return sendJson(res, 400, {error: packageError});
 
         const additionalItems = [];
 
@@ -2837,6 +2804,8 @@ export default async function handler(
             }
 
             additionalItems.push({
+              type: "PACKAGE",
+              packageId: additionalPackageId,
               name:
                 additionalPackage.name,
               price: itemPrice,
@@ -2878,6 +2847,7 @@ export default async function handler(
             }
 
             additionalItems.push({
+              type: "CUSTOM",
               name: itemName,
               price: itemPrice,
               durationMinutes: 0,
@@ -2892,31 +2862,12 @@ export default async function handler(
           });
         }
 
-        const basePackagePrice =
-          roundCurrency(
-            selectedPackage.default_price
-          );
-
-        const packagePrice =
-          roundCurrency(
-            basePackagePrice +
-              additionalItems.reduce(
-                (total, item) =>
-                  total + item.price,
-                0
-              )
-          );
-
-        const durationMinutes =
-          additionalItems.reduce(
-            (total, item) =>
-              total +
-              item.durationMinutes,
-            Number(
-              selectedPackage.duration_minutes ||
-                40
-            )
-          );
+        let packageDetails;
+        try { packageDetails = bookingPackageDetails(body, selectedPackage, additionalItems); }
+        catch (error) { return sendJson(res, 400, {error: error.message}); }
+        const packagePrice = roundCurrency(packageDetails.basePrice + additionalItems.reduce((total, item) => total + item.price, 0));
+        const durationMinutes = packageDetails.durationMinutes;
+        if (isCustomPackage && Number(shootTime.slice(0,2))*60 + Number(shootTime.slice(3,5)) + durationMinutes > 1440) return sendJson(res, 400, {error:"A custom session must end on its scheduled day."});
 
         const amountPaid =
           roundCurrency(
@@ -2945,7 +2896,7 @@ export default async function handler(
               : "PARTIAL";
 
         const combinedPackageTitle = [
-          selectedPackage.name,
+          packageDetails.name,
           ...additionalItems.map(
             (item) => item.name
           ),
@@ -2977,6 +2928,7 @@ export default async function handler(
           package_title:
             combinedPackageTitle,
           package_price: packagePrice,
+          package_details: packageDetails,
           shoot_date: shootDate,
           shoot_time: shootTime,
           payment_status:
@@ -3450,3 +3402,4 @@ export default async function handler(
     );
   }
 }
+

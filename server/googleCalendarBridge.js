@@ -130,6 +130,7 @@ function getCommonBookingPayload(
     durationMinutes:
       Number(
         booking.duration_minutes ??
+          booking.package_details?.durationMinutes ??
           booking.durationMinutes ??
           40
       ),
@@ -332,3 +333,4 @@ export async function updateCalendarBooking(booking) {
     getCommonBookingPayload(booking)
   ));
 }
+

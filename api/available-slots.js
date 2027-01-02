@@ -1,3 +1,5 @@
+import { bookingBlockedTimes } from "../lib/manual-booking-package.js";
+
 const SUPABASE_URL = process.env.SUPABASE_URL;
 
 const SUPABASE_SERVICE_ROLE_KEY =
@@ -26,7 +28,7 @@ export async function getCrmBookedTimes(date) {
 
   const url =
     `${SUPABASE_URL}/rest/v1/manual_bookings` +
-    `?select=shoot_time,booking_status,calendar_hold_expires_at,payment_option` +
+    `?select=shoot_time,booking_status,calendar_hold_expires_at,payment_option,package_details` +
     `&shoot_date=eq.${encodeURIComponent(date)}`;
 
   const crmResponse = await fetch(url, {
@@ -104,7 +106,7 @@ export async function getCrmBookedTimes(date) {
 
       return true;
     })
-    .map((row) => String(row?.shoot_time || "").trim())
+    .flatMap(bookingBlockedTimes)
     .filter(Boolean);
 }
 
@@ -193,3 +195,4 @@ export default async function handler(request, response) {
     });
   }
 }
+

@@ -24,6 +24,7 @@ import {
   WalletCards,
 } from "lucide-react";
 
+import { CUSTOM_PACKAGE_ID, DEFAULT_CUSTOM_DURATION, validateBasePackage, basePriceForForm, restorePackageForm } from "../../lib/manual-booking-package.js";
 import { adminFetch } from "./adminApi";
 import { isConfirmablePublicBooking } from "../../lib/booking-confirmation.js";
 import "./BookingsCRM.css";
@@ -51,6 +52,11 @@ const EMPTY_FORM = {
   email: "",
   phone: "",
   packageId: "",
+  customPackageName: "",
+  customPackagePrice: "",
+  customPackageDuration: String(DEFAULT_CUSTOM_DURATION),
+  priceOverrideEnabled: false,
+  priceOverride: "",
   shootDate: "",
   shootTime: "",
   paymentStatus: "UNPAID",
@@ -543,7 +549,7 @@ function BookingsTab({
   const isDraftView = bookingView === "DRAFTS";
   const currentView = ADMIN_BOOKING_VIEWS.find(({ id }) => id === bookingView);
   const filteredDrafts = drafts.filter(({ form: draft }) => {
-    const name = packages.find(({ id }) => String(id) === String(draft.packageId))?.name || "";
+    const name = draft.packageId === CUSTOM_PACKAGE_ID ? draft.customPackageName : packages.find(({ id }) => String(id) === String(draft.packageId))?.name || "";
     return [draft.clientName, draft.email, draft.phone, draft.shootDate, name].join(" ").toLowerCase().includes(searchTerm.trim().toLowerCase());
   });
   const filteredBookings = useMemo(() => filterBookings(bookings, {
@@ -560,10 +566,9 @@ function BookingsTab({
         String(form.packageId)
     ) || null;
 
-  const basePackagePrice = Number(
-    selectedPackage?.default_price ||
-      0
-  );
+  const isCustomPackage = form.packageId === CUSTOM_PACKAGE_ID;
+  const packageError = validateBasePackage(form, selectedPackage);
+  const basePackagePrice = basePriceForForm(form, selectedPackage);
 
   const additionalItemsTotal =
     form.additionalItems.reduce(
@@ -574,8 +579,7 @@ function BookingsTab({
     );
 
   const packagePrice =
-    basePackagePrice +
-    additionalItemsTotal;
+    Math.round((basePackagePrice + additionalItemsTotal) * 100) / 100;
 
   const hasInvalidAdditionalItems =
     form.additionalItems.some(
@@ -712,7 +716,7 @@ function BookingsTab({
                 )
           );
 
-        if (currentPackageExists) {
+        if (currentPackageExists || current.packageId === CUSTOM_PACKAGE_ID) {
           return current;
         }
 
@@ -720,7 +724,7 @@ function BookingsTab({
           ...current,
           packageId:
             firstActivePackage?.id ||
-            "",
+            CUSTOM_PACKAGE_ID,
         };
       });
     } catch (error) {
@@ -873,8 +877,7 @@ function BookingsTab({
   useEffect(() => {
     if (
       !shouldOpenForm ||
-      isLoadingPackages ||
-      !activePackages.length
+      isLoadingPackages
     ) {
       return;
     }
@@ -890,7 +893,7 @@ function BookingsTab({
       ...EMPTY_FORM,
       packageId:
         activePackages[0]?.id ||
-        "",
+        CUSTOM_PACKAGE_ID,
       paymentDate:
         getTodayInputValue(),
     });
@@ -969,6 +972,8 @@ function BookingsTab({
         return {
           ...current,
           packageId: value,
+          priceOverrideEnabled: false,
+          priceOverride: "",
           amountPaid:
             current.paymentStatus ===
             "PAID"
@@ -1086,15 +1091,6 @@ function BookingsTab({
 
   const openManualBookingForm =
     () => {
-      if (
-        !activePackages.length
-      ) {
-        alert(
-          "There are no active packages available."
-        );
-        return;
-      }
-
       setSelectedPaymentBooking(
         null
       );
@@ -1106,7 +1102,7 @@ function BookingsTab({
         ...EMPTY_FORM,
         packageId:
           activePackages[0]?.id ||
-          "",
+          CUSTOM_PACKAGE_ID,
         paymentDate:
           getTodayInputValue(),
       });
@@ -1128,7 +1124,7 @@ function BookingsTab({
         ...EMPTY_FORM,
         packageId:
           activePackages[0]?.id ||
-          "",
+          CUSTOM_PACKAGE_ID,
         paymentDate:
           getTodayInputValue(),
       });
@@ -1139,7 +1135,8 @@ function BookingsTab({
     setEditingBooking(null);
     setActiveDraft(draft);
     setForm({ ...EMPTY_FORM, ...draft.form,
-      packageId: activePackages.some(({ id }) => String(id) === String(draft.form.packageId)) ? draft.form.packageId : "",
+      packageId: draft.form.packageId === CUSTOM_PACKAGE_ID || activePackages.some(({ id }) => String(id) === String(draft.form.packageId)) ? draft.form.packageId : "",
+      customPackageDuration: draft.form.customPackageDuration || String(DEFAULT_CUSTOM_DURATION),
       additionalItems: draft.form.additionalItems || [] });
     setShowForm(true);
   };
@@ -1156,7 +1153,7 @@ function BookingsTab({
       if (!response.ok) throw new Error(data.error || "Could not save draft.");
       setShowForm(false);
       setActiveDraft(null);
-      setForm({ ...EMPTY_FORM, packageId: activePackages[0]?.id || "", paymentDate: getTodayInputValue() });
+      setForm({ ...EMPTY_FORM, packageId: activePackages[0]?.id || CUSTOM_PACKAGE_ID, paymentDate: getTodayInputValue() });
       setBookingView("DRAFTS");
       setSearchTerm("");
       setDraftNotice("Draft saved. Resume it whenever you're ready.");
@@ -1209,18 +1206,12 @@ function BookingsTab({
           )
       );
 
-    if (!basePackage) {
-      alert(
-        "The original package could not be matched. Add that package in the Packages tab before editing this booking."
-      );
+    const parsedExtras = readBookingExtras(booking, packages);
+    const restoredPackage = restorePackageForm(booking, packages, parsedExtras, basePackage);
+    if (!restoredPackage) {
+      alert("The original package could not be matched. Add that package in the Packages tab before editing this older booking.");
       return;
     }
-
-    const parsedExtras =
-      readBookingExtras(
-        booking,
-        packages
-      );
 
     setSelectedPaymentBooking(null);
     setActiveDraft(null);
@@ -1233,7 +1224,7 @@ function BookingsTab({
         booking.client_name || "",
       email: booking.email || "",
       phone: booking.phone || "",
-      packageId: basePackage.id,
+      ...restoredPackage,
       shootDate:
         booking.shoot_date || "",
       shootTime:
@@ -1252,8 +1243,6 @@ function BookingsTab({
         "",
       paymentDate:
         getTodayInputValue(),
-      additionalItems:
-        parsedExtras.additionalItems,
       notes: parsedExtras.notes,
     });
 
@@ -1324,6 +1313,12 @@ function BookingsTab({
           "Please complete the client name, package, date, and time."
         );
         return;
+      }
+
+      if (packageError) { alert(packageError); return; }
+
+      if (editingBooking && packagePrice < effectiveAmountPaid) {
+        alert("The booking total cannot be lower than the amount already paid."); return;
       }
 
       if (form.email.trim() && !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(form.email.trim())) {
@@ -1415,6 +1410,11 @@ function BookingsTab({
                 form.phone.trim(),
               packageId:
                 form.packageId,
+              customPackageName: form.customPackageName,
+              customPackagePrice: form.customPackagePrice,
+              customPackageDuration: form.customPackageDuration,
+              priceOverrideEnabled: form.priceOverrideEnabled,
+              priceOverride: form.priceOverride,
               shootDate:
                 form.shootDate,
               shootTime:
@@ -1471,7 +1471,7 @@ function BookingsTab({
           ...EMPTY_FORM,
           packageId:
             activePackages[0]?.id ||
-            "",
+            CUSTOM_PACKAGE_ID,
         });
 
         await loadBookings();
@@ -2108,10 +2108,7 @@ function BookingsTab({
             onClick={
               openManualBookingForm
             }
-            disabled={
-              isLoadingPackages ||
-              !activePackages.length
-            }
+            disabled={isLoadingPackages}
           >
             <Plus size={16} />
 
@@ -2152,11 +2149,12 @@ function BookingsTab({
               : filteredDrafts.length === 0 ? <div className="crm-bookings-empty"><h3>{searchTerm ? "No matching drafts" : "No saved drafts"}</h3><p>{searchTerm ? "Try another search." : "Use Save as draft when filling out a new booking to continue later."}</p></div>
               : filteredDrafts.map((draft) => {
                 const draftPackage = packages.find(({ id }) => String(id) === String(draft.form.packageId));
+                const draftPackageName = draft.form.packageId === CUSTOM_PACKAGE_ID ? draft.form.customPackageName || "Custom package" : draftPackage?.name || "No package selected";
                 return <article className="crm-draft-card" key={draft.id}>
                   <div className="crm-draft-client">
                     <span className="crm-draft-badge">Draft</span>
                     <strong>{draft.form.clientName.trim() || "Unnamed booking"}</strong>
-                    <span>{draftPackage?.name || "No package selected"} · {draft.form.shootDate ? formatBookingDate(draft.form.shootDate) : "Date not selected"}{draft.form.shootTime ? ` · ${formatBookingTime(draft.form.shootTime)}` : ""}</span>
+                    <span>{draftPackageName} · {draft.form.shootDate ? formatBookingDate(draft.form.shootDate) : "Date not selected"}{draft.form.shootTime ? ` · ${formatBookingTime(draft.form.shootTime)}` : ""}</span>
                     <small>Updated {new Date(draft.updated_at).toLocaleString("en-PH", { timeZone: "Asia/Manila", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</small>
                   </div>
                   <div className="crm-draft-actions">
@@ -2608,44 +2606,45 @@ function BookingsTab({
               </label>
 
               <h3 className="crm-booking-section-title">Session details</h3>
-                <label>
-                  Package
-                  <select
-                    name="packageId"
-                    value={
-                      form.packageId
-                    }
-                    onChange={
-                      updateForm
-                    }
-                    required
-                  >
-                    <option value="">
-                      Choose package
-                    </option>
-
-                    {formPackages.map(
-                      (studioPackage) => (
-                        <option
-                          key={
-                            studioPackage.id
-                          }
-                          value={
-                            studioPackage.id
-                          }
-                        >
-                          {
-                            studioPackage.name
-                          }{" "}
-                          —{" "}
-                          {money(
-                            studioPackage.default_price
-                          )}
-                        </option>
-                      )
-                    )}
-                  </select>
-                </label>
+              <div className="crm-package-picker">
+                <div className="crm-package-picker-heading">
+                  <label htmlFor="manual-booking-package">Package</label>
+                  {!isCustomPackage && <button type="button" className="crm-special-price-button" onClick={() => updateForm({target:{name:"packageId",value:CUSTOM_PACKAGE_ID}})}><Plus size={14} /> Custom package</button>}
+                  {isCustomPackage && <button type="button" className="crm-special-price-button" onClick={() => updateForm({target:{name:"packageId",value:activePackages[0]?.id || ""}})}>Use existing package</button>}
+                </div>
+                <select id="manual-booking-package" name="packageId" value={form.packageId} onChange={updateForm} required>
+                  <option value="">Choose package</option>
+                  {formPackages.map(studioPackage => <option key={studioPackage.id} value={studioPackage.id}>{studioPackage.name} — {money(studioPackage.default_price)}</option>)}
+                  <option value={CUSTOM_PACKAGE_ID}>Custom package / special pricing</option>
+                </select>
+                {isCustomPackage ? (
+                  <section className="crm-custom-package-panel">
+                    <label>Package name
+                      <input name="customPackageName" maxLength={120} value={form.customPackageName} onChange={updateForm} placeholder="e.g. Valentine's Mini Session" required />
+                    </label>
+                    <div className="admin-form-grid">
+                      <label>Custom price (₱)
+                        <input name="customPackagePrice" type="number" min="0" max="1000000" step="0.01" inputMode="decimal" value={form.customPackagePrice} onChange={updateForm} placeholder="0.00" required />
+                      </label>
+                      <label>Duration (minutes)
+                        <input name="customPackageDuration" type="number" min="1" max="720" step="1" value={form.customPackageDuration} onChange={updateForm} required />
+                      </label>
+                    </div>
+                    <p>Applies to this booking only. It won't change your public packages.</p>
+                  </section>
+                ) : selectedPackage && (
+                  <div className="crm-price-override">
+                    {form.priceOverrideEnabled ? (
+                      <>
+                        <label>Special price (₱)
+                          <input name="priceOverride" type="number" min="0" max="1000000" step="0.01" inputMode="decimal" value={form.priceOverride} onChange={updateForm} required />
+                        </label>
+                        <button type="button" className="crm-special-price-button" onClick={() => setForm(current => ({...current, priceOverrideEnabled:false, priceOverride:""}))}>Use regular price ({money(selectedPackage.default_price)})</button>
+                      </>
+                    ) : <button type="button" className="crm-special-price-button" onClick={() => setForm(current => ({...current, priceOverrideEnabled:true, priceOverride:String(selectedPackage.default_price)}))}><Pencil size={13} /> Override price</button>}
+                  </div>
+                )}
+              </div>
 
               <section className="manual-booking-extras">
                 <div className="manual-booking-extras-header">
@@ -2949,7 +2948,7 @@ function BookingsTab({
                     type="number"
                     min="0"
                     max={packagePrice}
-                    step="1"
+                    step="0.01"
                     value={
                       editingBooking
                         ? effectiveAmountPaid
@@ -3033,7 +3032,7 @@ function BookingsTab({
               )}
 
               <label>
-                Notes
+                {isCustomPackage ? "Inclusions / special arrangements" : "Notes"}
                 <textarea
                   name="notes"
                   value={form.notes}
@@ -3075,6 +3074,7 @@ function BookingsTab({
                 </div>
               </div>
 
+              {editingBooking && packagePrice < effectiveAmountPaid && <p role="alert" className="crm-package-validation">The booking total cannot be lower than the amount already paid.</p>}
               <div className="crm-booking-form-footer">
                 {!editingBooking && <p className="crm-booking-draft-hint">Drafts won't reserve a time slot or send notifications.</p>}
                 <div className="crm-booking-form-buttons">
@@ -3084,7 +3084,8 @@ function BookingsTab({
                   className="admin-btn admin-btn-primary"
                   disabled={
                     isSaving ||
-                    !selectedPackage ||
+                    Boolean(packageError) ||
+                    (editingBooking && packagePrice < effectiveAmountPaid) ||
                     hasInvalidAdditionalItems ||
                     (shouldCheckSlots && (isCheckingSlots || Boolean(slotError)))
                   }
