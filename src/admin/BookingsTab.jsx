@@ -387,6 +387,7 @@ function BookingActionMenu({ clientName, children }) {
 }
 
 function BookingsTab({
+  onManageGallery,
   shouldOpenForm = false,
   onFormOpened,
 }) {
@@ -2435,6 +2436,11 @@ function BookingsTab({
                             >
                               <FolderPlus size={15} />
                               {creatingDriveFolderId === booking.id ? "Creating…" : "Create client folder"}
+                            </button>
+                          )}
+                          {booking.client_drive_folder_url && onManageGallery && (
+                            <button type="button" className="crm-booking-action is-payment" onClick={() => onManageGallery(booking)}>
+                              <ExternalLink size={15}/> Manage gallery
                             </button>
                           )}
                           <div className="crm-booking-popover-divider" />

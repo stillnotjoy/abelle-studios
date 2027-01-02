@@ -83,7 +83,7 @@ function openDialog(node) {
 }
 
 function GalleryEmail({ gallery, code, close }) {
-  const [to, setTo] = useState(""), [access, setAccess] = useState(code || "");
+  const [to, setTo] = useState(gallery.booking?.email || ""), [access, setAccess] = useState(code || "");
   const [review, setReview] = useState(null), [busy, setBusy] = useState(false);
   const [error, setError] = useState(""), [sent, setSent] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -132,7 +132,16 @@ function GalleryEmail({ gallery, code, close }) {
   </dialog>;
 }
 
-export default function GalleriesTab() {
+export default function GalleriesTab({ booking = null }) {
+  const [focus, setFocus] = useState(booking);
+  async function linkBooking() {
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await call("admin-link-booking",null,{booking:focus.id,folder:focus.folder});
+      await refresh();
+      setNotice("Gallery linked. No email was sent.");
+    } catch (e) { setError(e.message); } finally { setBusy(false); }
+  }
   const [email, setEmail] = useState(null);
   function emailButton(gallery, code) {
     return <button type="button" className="ag-quiet" disabled={busy} onClick={() => setEmail({ gallery, code })}>Email gallery</button>;
@@ -161,7 +170,7 @@ export default function GalleriesTab() {
     try {
       const result = await call("admin-create", null, form);
       setGalleries(old => [result.gallery, ...old]); setGenerated(result);
-      setCreate(false); setForm({ title: "", folder: "", shootDate: "", expiry: "" });
+      setFocus(null); setSearch(""); setCreate(false); setForm({ title: "", folder: "", shootDate: "", expiry: "" });
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   }
   async function update(g, action) {
@@ -186,14 +195,17 @@ export default function GalleriesTab() {
   }
   const active = galleries.filter(g => !g.deleted_at);
   const deleted = galleries.filter(g => g.deleted_at).sort((a,b) => Date.parse(b.deleted_at) - Date.parse(a.deleted_at));
-  const visible = (trash ? deleted : active).filter(g => g.title.toLowerCase().includes(search.toLowerCase()));
+  const linked = focus && galleries.find(g => g.booking_id === focus.id);
+  const trashView = focus ? Boolean(linked?.deleted_at) : trash;
+  const visible = focus ? (linked ? [linked] : []) : (trash ? deleted : active).filter(g =>
+    [g.title, g.booking?.booking_reference].some(v => v?.toLowerCase().includes(search.toLowerCase())));
   const chosen = visible.filter(g => selected.includes(g.slug));
   const expired = active.filter(g => statusOf(g) === "Expired").length;
   const deadline = g => Date.parse(g.deleted_at) + 30 * 86400000;
   const canRestore = g => deadline(g) > Date.now();
   const deadlineLabel = g => new Date(deadline(g)).toLocaleString("en-PH", { timeZone:"Asia/Manila", dateStyle:"medium", timeStyle:"short" });
   function switchTab(value) {
-    setTrash(value); setSearch(""); setSelected([]); setNotice(""); setError("");
+    setFocus(null); setTrash(value); setSearch(""); setSelected([]); setNotice(""); setError("");
   }
   function confirmChange(operation, rows, label) {
     setNotice(""); setError("");
@@ -209,6 +221,7 @@ export default function GalleriesTab() {
       const action = {trash:"moved to Trash",restore:"restored as unpublished drafts",purge:"permanently deleted"}[operation];
       setNotice(count + (count === 1 ? " gallery " : " galleries ") + (count === 1 ? action.replace("drafts","a draft") : action) + ".");
       setSelected([]); setPending(null); setSearch("");
+      if (focus && operation !== "restore") { setFocus(null); setTrash(false); }
       const changed = new Set(rows.map(g => g.slug));
       setGalleries(old => old.filter(g => !changed.has(g.slug)));
       await refresh();
@@ -218,16 +231,19 @@ export default function GalleriesTab() {
   return <div className="ag-admin">
     <div className="ag-stat-grid">{[["Galleries", active.length], ["Published", active.filter(g => statusOf(g) === "Published").length], ["Drafts", active.filter(g => statusOf(g) === "Draft").length], ["Expired", expired]].map(([label, value]) => <div className="ag-stat" key={label}><span>{label}</span><strong>{loading ? "—" : value}</strong></div>)}</div>
     <div className="ag-admin-panel">
-      <div className="ag-admin-heading"><div><h2>Client collections</h2><p>Private delivery from your studio's Google Drive folders.</p></div>{!trash && <button type="button" className="ag-primary" onClick={() => { setCreate(true); setError(""); }} disabled={loading || busy}><Plus size={18}/> New gallery</button>}</div>
+      <div className="ag-admin-heading"><div><h2>Client collections</h2><p>Private delivery from your studio's Google Drive folders.</p></div>{!trashView && <button type="button" className="ag-primary" onClick={() => { setCreate(true); setError(""); }} disabled={loading || busy}><Plus size={18}/> New gallery</button>}</div>
       <div className="ag-actions ag-trash-tabs" aria-label="Gallery views">
-        <button className={trash ? "ag-quiet" : "ag-primary"} aria-pressed={!trash} disabled={busy} onClick={() => switchTab(false)}>Galleries ({active.length})</button>
-        <button className={trash ? "ag-primary" : "ag-quiet"} aria-pressed={trash} disabled={busy} onClick={() => switchTab(true)}>Trash ({deleted.length})</button>
-        {trash && !search && deleted.length > 0 && <button className="ag-quiet ag-danger" disabled={busy || loading} onClick={() => confirmChange("purge",deleted,"Empty Trash")}>Empty Trash</button>}
+        <button className={trashView ? "ag-quiet" : "ag-primary"} aria-pressed={!trashView} disabled={busy} onClick={() => switchTab(false)}>Galleries ({active.length})</button>
+        <button className={trashView ? "ag-primary" : "ag-quiet"} aria-pressed={trashView} disabled={busy} onClick={() => switchTab(true)}>Trash ({deleted.length})</button>
+        {!focus && trash && !search && deleted.length > 0 && <button className="ag-quiet ag-danger" disabled={busy || loading} onClick={() => confirmChange("purge",deleted,"Empty Trash")}>Empty Trash</button>}
       </div>
-      {trash && <p className="ag-trash-note">Restore galleries within 30 days. After that, hourly cleanup removes their records. Original photos stay in Google Drive.</p>}
-      <div className="ag-admin-search"><input type="search" placeholder="Search galleries…" aria-label="Search galleries" value={search} onChange={e => { setSearch(e.target.value); setSelected([]); }}/><button className="ag-quiet" onClick={() => { setError(""); refresh(); }} disabled={loading || busy}><RotateCcw size={15}/> Refresh</button></div>
+      {focus && <div className="ag-actions ag-booking-focus"><strong>Booking · {focus.name}</strong>
+        <button className="ag-quiet" disabled={busy} onClick={() => switchTab(false)}>Show all galleries</button>
+      </div>}
+      {trashView && <p className="ag-trash-note">Restore galleries within 30 days. After that, hourly cleanup removes their records. Original photos stay in Google Drive.</p>}
+      <div className="ag-admin-search">{!focus && <input type="search" placeholder="Search galleries or booking references…" aria-label="Search galleries" value={search} onChange={e => { setSearch(e.target.value); setSelected([]); }}/> }<button className="ag-quiet" onClick={() => { setError(""); refresh(); }} disabled={loading || busy}><RotateCcw size={15}/> Refresh</button></div>
       {error && !create && <div role="alert" className="ag-error ag-status">{error}</div>}{notice && <div role="status" className="ag-status">{notice}</div>}
-      {!loading && visible.length > 0 && <div className="ag-actions ag-bulk">
+      {!focus && !loading && visible.length > 0 && <div className="ag-actions ag-bulk">
         <label><input type="checkbox" disabled={busy} checked={chosen.length === visible.length} onChange={e => setSelected(e.target.checked ? visible.map(g => g.slug) : [])}/> Select all shown</label>
         {chosen.length > 0 && <>
           {trash && <button className="ag-quiet" disabled={busy || !chosen.every(canRestore)} onClick={() => confirmChange("restore",chosen,"Restore selected")}>Restore selected ({chosen.length})</button>}
@@ -236,17 +252,23 @@ export default function GalleriesTab() {
           </button>
         </>}
       </div>}
-      {loading ? <p className="ag-empty">Loading galleries…</p> : !visible.length ? <div className="ag-empty"><ImageIcon size={32}/><h3>{search ? "No matching galleries" : trash ? "Trash is empty" : "No galleries yet"}</h3><p>{search ? "Try another search." : trash ? "Deleted galleries will appear here." : "Create a gallery from a dedicated client folder in Google Drive."}</p></div> : <div className="ag-admin-list">{visible.map(g => <article className="ag-admin-row" key={g.slug}>
-        <input type="checkbox" aria-label={"Select " + g.title} disabled={busy} checked={selected.includes(g.slug)}
-          onChange={e => setSelected(e.target.checked ? [...selected,g.slug] : selected.filter(id => id !== g.slug))}/>
+      {loading ? <p className="ag-empty">Loading galleries…</p> : focus && !linked ? <div className="ag-empty">
+        <h3>No linked gallery yet</h3>
+        <p>Verify this booking’s saved folder in Abelle Client Photos and link it as a private draft. No new Drive folder or email will be created.</p>
+        <button className="ag-primary" disabled={busy} onClick={linkBooking}>{busy ? "Checking folder…" : "Link booking folder"}</button>
+      </div> : !visible.length ? <div className="ag-empty"><ImageIcon size={32}/><h3>{search ? "No matching galleries" : trash ? "Trash is empty" : "No galleries yet"}</h3><p>{search ? "Try another search." : trash ? "Deleted galleries will appear here." : "Create a gallery from a dedicated client folder in Google Drive."}</p></div> : <div className="ag-admin-list">{visible.map(g => <article className="ag-admin-row" key={g.slug}>
+        {!focus && <input type="checkbox" aria-label={"Select " + g.title} disabled={busy} checked={selected.includes(g.slug)}
+          onChange={e => setSelected(e.target.checked ? [...selected,g.slug] : selected.filter(id => id !== g.slug))}/>}
         <div className="ag-folder-icon"><FolderOpen size={24}/></div><div className="ag-row-name"><strong>{g.title}</strong><span>{g.shoot_date || "No shoot date"} · {g.expires_at ? "Expires " + new Date(g.expires_at).toLocaleDateString("en-PH", { timeZone: "Asia/Manila" }) : "No expiry"}</span>
-        {trash && <span>{canRestore(g) ? "Restore before " + deadlineLabel(g) + " PHT" : "Awaiting permanent deletion"}</span>}
-        </div>{!trash && <span className={"ag-pill " + (statusOf(g) === "Published" ? "ag-published" : "")}>{!g.published && statusOf(g) === "Expired" ? "Draft · Expired" : statusOf(g)}</span>}
+        {g.booking_id && <span>{g.booking?.booking_reference || "Linked booking"}{g.needs_code && !g.deleted_at ? " · Code generated on first publish" : ""}</span>}
+        {trashView && <span>{canRestore(g) ? "Restore before " + deadlineLabel(g) + " PHT" : "Awaiting permanent deletion"}</span>}
+        </div>{!trashView && <span className={"ag-pill " + (statusOf(g) === "Published" ? "ag-published" : "")}>{!g.published && statusOf(g) === "Expired" ? "Draft · Expired" : statusOf(g)}</span>}
         <div className="ag-actions">
-        {trash ? <>
+        {trashView ? <>
           <button className="ag-quiet" disabled={busy || !canRestore(g)} onClick={() => confirmChange("restore",[g],"Restore")}>Restore</button>
           <button className="ag-quiet ag-danger" disabled={busy} onClick={() => confirmChange("purge",[g],"Delete permanently")}>Delete permanently</button>
         </> : <>
+        {g.booking_id && <a className="ag-quiet" target="_blank" rel="noreferrer" href={"https://drive.google.com/drive/folders/" + g.drive_folder_id}><FolderOpen size={15}/> Open folder</a>}
         {coverButton(g)}
         {statusOf(g) === "Published" && emailButton(g)}
         {statusOf(g) === "Published" ? <><button className="ag-quiet" onClick={() => copy(galleryURL(g.slug))}><Copy size={15}/> Link</button><a className="ag-quiet" href={galleryURL(g.slug)} target="_blank" rel="noreferrer"><ExternalLink size={15}/> Open</a><button className="ag-quiet" disabled={busy} onClick={() => update(g,"admin-unpublish")}>Unpublish</button></> : <button className="ag-primary" disabled={busy || statusOf(g) === "Expired"} onClick={() => update(g, "admin-publish")}>Publish</button>}

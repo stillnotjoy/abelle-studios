@@ -57,3 +57,4 @@
 .ag-confirm ul{max-height:25vh;overflow:auto;margin:0;padding-left:24px;overflow-wrap:anywhere;line-height:1.6}
 .ag-confirm .ag-actions{justify-content:flex-end}
 .ag-admin .ag-row-name{overflow-wrap:anywhere}
+.ag-booking-focus{margin-top:16px;padding:12px;background:#f4f5f6;border-radius:8px;justify-content:space-between;overflow-wrap:anywhere}

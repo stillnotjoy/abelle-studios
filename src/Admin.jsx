@@ -105,8 +105,17 @@ function Admin() {
     setIsCheckingSession,
   ] = useState(true);
 
-  const [activeTab, setActiveTab] =
+  const [activeTab, changeTab] =
     useState("Dashboard");
+  const [galleryBooking, setGalleryBooking] = useState(null);
+  function setActiveTab(tab) {
+    setGalleryBooking(null);
+    changeTab(tab);
+  }
+  function manageGallery(booking) {
+    setGalleryBooking({id: booking.id, name: booking.client_name, folder: booking.client_drive_folder_id || booking.client_drive_folder_url});
+    changeTab("Galleries");
+  }
 
   const [
     isMobileMenuOpen,
@@ -324,6 +333,7 @@ function Admin() {
 
             {activeTab === "Bookings" && (
               <BookingsTab
+                onManageGallery={manageGallery}
                 shouldOpenForm={
                   shouldOpenBookingForm
                 }
@@ -341,10 +351,10 @@ function Admin() {
 
             {activeTab ===
               "Editing Queue" && (
-              <PostProductionTab />
+              <PostProductionTab onManageGallery={manageGallery} />
             )}
 
-            {activeTab === "Galleries" && <GalleriesTab />}
+            {activeTab === "Galleries" && <GalleriesTab key={galleryBooking?.id || "all"} booking={galleryBooking} />}
 
             {activeTab === "Revenue" && (
               <RevenueTab />

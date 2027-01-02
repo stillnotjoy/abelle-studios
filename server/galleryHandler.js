@@ -6,8 +6,10 @@ import { requireAdmin } from "./adminAuth.js";
 import { checkedPhoto, listPhotos, photoResponse, verifyFolder } from "./galleryDrive.js";
 import { newSlug, newCode, digestCode, validSlug, validDriveId, isOpen, safeEqual, issueSession, verifySession, cookieName, readCookie, sessionCookie, publicPhoto } from "./gallerySecurity.js";
 
-const adminFields = "slug,title,shoot_date,drive_folder_id,cover_file_id,published,expires_at,created_at,deleted_at";
-const internalFields = adminFields + ",access_hash,session_version";
+const production = process.env.VERCEL_ENV === "production";
+const fields = "slug,title,shoot_date,drive_folder_id,cover_file_id,published,expires_at,created_at,deleted_at";
+const adminFields = fields + (production ? ",booking_id,needs_code,booking:manual_bookings!booking_id(booking_reference,email)" : "");
+const internalFields = fields + (production ? ",booking_id,needs_code" : "") + ",access_hash,session_version";
 const json = (res, status, data) => res.status(status).json(data);
 const safeText = v => typeof v === "string" ? v.trim() : "";
 function dbSettings() {
@@ -18,10 +20,12 @@ function dbSettings() {
 async function db(params, options = {}) {
   const { url, key } = dbSettings();
   // Preview and local testing must never write to the production gallery table.
-  const table = process.env.VERCEL_ENV === "production" ? "client_galleries" : "client_galleries_pilot";
-  const endpoint = new URL(url + "/rest/v1/" + (options.trash ? "rpc/" + table + "_trash" : table));
+  const table = production ? "client_galleries" : "client_galleries_pilot";
+  const resource = options.trash ? "rpc/" + table + "_trash" : options.link ? "rpc/link_booking_gallery" : table;
+  const endpoint = new URL(url + "/rest/v1/" + resource);
   for (const [k, v] of Object.entries(params)) endpoint.searchParams.set(k, v);
   const r = await fetch(endpoint, { method: options.method || "GET", headers: { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json", Prefer: "return=representation" }, ...(options.body ? { body: JSON.stringify(options.body) } : {}) });
+  if (r.status === 409 && !options.trash) throw new Error("This folder is already linked. Check Client galleries and Trash.");
   if (!r.ok && options.trash) throw new Error("Could not update Trash. Refresh and check the selection before retrying.");
   if (!r.ok) throw new Error("Gallery database is unavailable. Check that the gallery migration has been applied.");
   return r.json();
@@ -72,6 +76,16 @@ async function adminAction(req, res, action, slug) {
     const count = await db({}, { method: "POST", trash: true, body: { operation, items } });
     return json(res, 200, { count });
   }
+  if (action === "admin-link-booking") {
+    if (!production) return json(res, 403, {error:"Booking links are only available on the studio website."});
+    const folder = folderId(body.folder), booking = safeText(body.booking);
+    if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(booking))
+      return json(res, 400, {error:"Invalid booking."});
+    await verifyFolder(folder);
+    const linked = await db({}, {method:"POST", link:true, body:{booking,folder}});
+    if (!validSlug(linked)) return json(res,409,{error:"Check the saved booking folder. It may already belong to another gallery."});
+    return json(res,200,{slug:linked});
+  }
   if (action === "admin-create") {
     const title = safeText(body.title), id = folderId(body.folder);
     if (!title || title.length > 120) return json(res, 400, { error: "Enter a title of 1–120 characters." });
@@ -115,10 +129,14 @@ async function adminAction(req, res, action, slug) {
     if (g.expires_at && Date.parse(g.expires_at) <= Date.now()) return json(res, 400, { error: "This gallery has expired." });
     if (!(await listPhotos(g.drive_folder_id)).files.length) return json(res, 400, { error: "Add photographs directly inside the folder before publishing." });
     patch = { published: true, session_version: randomUUID() };
+    if (g.needs_code) {
+      code = newCode();
+      Object.assign(patch, {access_hash:digestCode(code), needs_code:false});
+    }
   } else if (action === "admin-unpublish") patch = { published: false, session_version: randomUUID() };
-  else if (action === "admin-rotate") { code = newCode(); patch = { access_hash: digestCode(code), session_version: randomUUID() }; }
+  else if (action === "admin-rotate") { code = newCode(); patch = { access_hash: digestCode(code), session_version: randomUUID(), ...(production ? {needs_code:false} : {}) }; }
   else return json(res, 404, { error: "Unknown action." });
-  const rows = await db({ slug: `eq.${slug}`, deleted_at: "is.null", select: adminFields }, { method: "PATCH", body: patch });
+  const rows = await db({ slug: `eq.${slug}`, deleted_at: "is.null", session_version: `eq.${g.session_version}`, select: adminFields }, { method: "PATCH", body: patch });
   if (!rows.length) return json(res, 409, { error: "Gallery changed. Please refresh." });
   return json(res, 200, { gallery: rows[0], ...(code ? { code } : {}) });
 }

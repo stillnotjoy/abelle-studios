@@ -139,7 +139,7 @@ function getDeadlineState(dueDate, status) {
   return "";
 }
 
-function PostProductionTab() {
+function PostProductionTab({ onManageGallery }) {
   const [bookings, setBookings] =
     useState([]);
 
@@ -797,6 +797,10 @@ function PostProductionTab() {
                         )}
                       </button>
 
+                      {booking.client_drive_folder_url && onManageGallery && (
+                        <button type="button" className="crm-production-folder-button" disabled={isWorking}
+                          onClick={() => onManageGallery(booking)}>Manage gallery</button>
+                      )}
                       <span>
                         {booking.client_drive_folder_url
                           ? "Drive folder connected"
